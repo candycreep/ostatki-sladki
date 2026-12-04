@@ -162,6 +162,20 @@ def test_same_code_is_allowed_in_another_bakery(world: World) -> None:
     assert other.pickup_code == PickupCode("ABC234")
 
 
+def test_endless_taken_codes_stop_the_booking_instead_of_hanging(world: World) -> None:
+    """Before the fix the loop had no bound: a broken generator hung the request forever."""
+    world.offer()
+    world.codes = ["ABC234"] * 20
+    service = world.service()
+    service.create(_request(1, buyer="first"))
+
+    with pytest.raises(errors.PickupCodesExhausted):
+        service.create(_request(1, buyer="second"))
+
+    assert world.offers.get(OfferId("o-1")).remaining == 3  # type: ignore[union-attr]
+    assert len(world.events.created) == 1
+
+
 # --- AC-03.2, AC-03.3, AC-03.4, AC-03.6 -----------------------------------------------
 
 

@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from ostatki.domain.booking.errors import OfferNotFound
+from ostatki.domain.booking.errors import OfferNotFound, PickupCodesExhausted
 from ostatki.domain.booking.ids import BakeryId, BookingId, BuyerId, OfferId
 from ostatki.domain.booking.model import (
     Booking,
@@ -16,6 +16,10 @@ from ostatki.ports.events import BookingEvents
 from ostatki.ports.pickup_codes import PickupCodeGenerator
 from ostatki.ports.repositories import BookingRepository, OfferRepository
 from ostatki.services.admission import BookingAttempt, BookingRule
+
+# 31^6 codes against at most 50 active bookings of a bakery: a second draw is already
+# rare, ten taken codes in a row mean the generator is broken, not unlucky.
+MAX_CODE_DRAWS = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +77,8 @@ class BookingService:
 
     def _free_code(self, bakery_id: BakeryId) -> PickupCode:
         """A code not held by any active booking of the bakery (NFR-03)."""
-        while True:
+        for _ in range(MAX_CODE_DRAWS):
             code = self._codes.next_code()
             if not self._bookings.code_in_use(bakery_id, code):
                 return code
+        raise PickupCodesExhausted(f"{MAX_CODE_DRAWS} codes in a row are taken")

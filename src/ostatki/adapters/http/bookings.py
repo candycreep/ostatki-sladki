@@ -195,6 +195,8 @@ def _http_error(error: errors.DomainError) -> HTTPException:
             return HTTPException(
                 409, {"message": "Приём броней закрыт: до конца выдачи меньше 15 минут"}
             )
+        case errors.PickupCodesExhausted():
+            return HTTPException(503, {"message": "Не удалось выдать код выдачи, повторите"})
         case errors.NotEnoughBundles(available=0):
             return HTTPException(409, {"message": "Наборы закончились", "available": 0})
         case errors.NotEnoughBundles(available=available):

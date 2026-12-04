@@ -99,3 +99,7 @@ class NotEnoughBundles(BookingRejected):
     def __init__(self, available: int) -> None:
         super().__init__(f"only {available} bundles remain")
         self.available = available
+
+
+class PickupCodesExhausted(BookingRejected):
+    """No free pickup code after several draws: the code source is broken."""
