@@ -36,7 +36,8 @@ target-version = "py313"
 select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
 # The product speaks Russian to its users: Cyrillic letters in strings are text,
 # not look-alike typos. Docstrings and comments stay English (RUF002, RUF003 on).
-ignore = ["RUF001"]
+# Domain errors are named after the broken rule (BookingsClosed), not suffixed with Error.
+ignore = ["RUF001", "N818"]
 
 [tool.mypy]
 python_version = "3.13"
