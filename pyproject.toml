@@ -34,10 +34,9 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
-
-[tool.ruff.lint.per-file-ignores]
-# The HTTP adapter answers buyers in Russian; Cyrillic letters there are text, not typos
-"src/ostatki/adapters/http/*.py" = ["RUF001"]
+# The product speaks Russian to its users: Cyrillic letters in strings are text,
+# not look-alike typos. Docstrings and comments stay English (RUF002, RUF003 on).
+ignore = ["RUF001"]
 
 [tool.mypy]
 python_version = "3.13"
