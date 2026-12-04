@@ -91,3 +91,59 @@ def test_every_migration_has_a_real_downgrade(path: Path) -> None:
 
     assert statements, f"{path.name}: downgrade() is empty"
     assert not all(isinstance(s, ast.Pass) for s in statements), f"{path.name}: only pass"
+
+
+def test_expansion_copies_every_finished_booking_into_the_changes(empty_database_url: str) -> None:
+    """Migration 0004 moves the data, not only the schema: no reason is lost."""
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "0003")
+
+    async def fill_and_read() -> list[tuple[str, str | None, str | None]]:
+        connection = await asyncpg.connect(empty_database_url)
+        try:
+            for seed in sorted((ROOT / "seeds").glob("*.sql")):
+                await connection.execute(seed.read_text(encoding="utf-8"))
+            await connection.execute(_BOOKINGS_BEFORE_0004)
+            await asyncio.to_thread(command.upgrade, config, "0004")
+            rows = await connection.fetch(
+                "SELECT to_status, reason, changed_by::text AS changed_by"
+                "  FROM booking_status_changes ORDER BY to_status"
+            )
+            return [(r["to_status"], r["reason"], r["changed_by"]) for r in rows]
+        finally:
+            await connection.close()
+
+    assert asyncio.run(fill_and_read()) == [
+        ("cancelled_by_bakery", "Печь сломалась", "a0000000-0000-4000-8000-000000000011"),
+        ("cancelled_by_buyer", None, "a0000000-0000-4000-8000-000000000001"),
+        ("issued", None, "a0000000-0000-4000-8000-000000000012"),
+    ]
+
+
+_BOOKINGS_BEFORE_0004 = """
+    INSERT INTO offers (id, bakery_id, pickup_point_id, title, contents, regular_price_kopecks,
+                        reduced_price_kopecks, bundle_count, remaining,
+                        window_starts_at, window_ends_at)
+    VALUES ('e0000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-000000000001',
+            'd0000000-0000-4000-8000-000000000001', 'Набор', 'хлеб', 36000, 15000, 6, 6,
+            '2030-10-14 19:00+06', '2030-10-14 20:30+06');
+    INSERT INTO bookings (id, offer_id, bakery_id, buyer_id, bundle_count, pickup_code, status,
+                          created_at, issued_at, issued_by, cancelled_at, cancelled_by,
+                          cancel_reason)
+    VALUES
+      (gen_random_uuid(), 'e0000000-0000-4000-8000-000000000001',
+       'b0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 1,
+       'AAAAAA', 'created', now(), NULL, NULL, NULL, NULL, NULL),
+      (gen_random_uuid(), 'e0000000-0000-4000-8000-000000000001',
+       'b0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000002', 1,
+       'BBBBBB', 'issued', now(), now(), 'a0000000-0000-4000-8000-000000000012', NULL, NULL,
+       NULL),
+      (gen_random_uuid(), 'e0000000-0000-4000-8000-000000000001',
+       'b0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 1,
+       'CCCCCC', 'cancelled_by_buyer', now(), NULL, NULL, now(),
+       'a0000000-0000-4000-8000-000000000001', NULL),
+      (gen_random_uuid(), 'e0000000-0000-4000-8000-000000000001',
+       'b0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000002', 1,
+       'DDDDDD', 'cancelled_by_bakery', now(), NULL, NULL, now(),
+       'a0000000-0000-4000-8000-000000000011', 'Печь сломалась');
+"""

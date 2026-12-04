@@ -340,3 +340,33 @@ async def test_pickup_code_shape_is_checked_by_the_database(
         outcome = False
 
     assert outcome is accepted
+
+
+# --- expand-then-contract, release 0.8.0: a change goes to both places ---------------------
+
+
+async def test_change_of_state_is_written_to_the_booking_and_to_the_changes(
+    connection: Connection,
+) -> None:
+    repository = PostgresBookingRepository(connection)
+    booking = _booking(await _stored_offer(connection))
+    await repository.add(booking)
+
+    await repository.save(booking.issue(by=SELLER, at=START.replace(minute=12)))
+
+    old = await connection.fetchrow(
+        "SELECT status, issued_by, issued_at FROM bookings WHERE id = $1", uuid.UUID(booking.id)
+    )
+    new = await connection.fetchrow(
+        "SELECT from_status, to_status, changed_by, changed_at FROM booking_status_changes"
+        " WHERE booking_id = $1",
+        uuid.UUID(booking.id),
+    )
+    assert old is not None and new is not None
+    assert (old["status"], str(old["issued_by"])) == ("issued", SELLER)
+    assert (new["from_status"], new["to_status"], str(new["changed_by"])) == (
+        "created",
+        "issued",
+        SELLER,
+    )
+    assert new["changed_at"] == old["issued_at"]

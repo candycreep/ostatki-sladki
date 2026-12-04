@@ -89,6 +89,14 @@ _CHANGE_STATE = """
      WHERE id = $1 AND status = 'created'
 """
 
+# Expand-then-contract, release 0.8.0: every change is also written to the table
+# of changes (migration 0004); reads still go to the columns of the booking
+_RECORD_CHANGE = """
+    INSERT INTO booking_status_changes
+           (id, booking_id, from_status, to_status, changed_by, reason, changed_at)
+    VALUES (gen_random_uuid(), $1, 'created', $2, $3, $4, $5)
+"""
+
 _STATUS = """
     SELECT status FROM bookings WHERE id = $1
 """
@@ -173,6 +181,16 @@ class PostgresBookingRepository:
         if status == "UPDATE 0":
             current = await self._connection.fetchval(_STATUS, as_uuid(booking.id))
             raise BookingClosed(current or "missing")
+        author = issued.by if issued else cancellation.by if cancellation else None
+        moment = issued.at if issued else cancellation.at if cancellation else None
+        await self._connection.execute(
+            _RECORD_CHANGE,
+            as_uuid(booking.id),
+            booking.status.value,
+            as_uuid(author),
+            cancellation.reason if cancellation else None,
+            moment,
+        )
 
 
 def _to_booking(row: asyncpg.Record) -> Booking:
