@@ -4,7 +4,7 @@ import structlog
 from fastapi import FastAPI
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from ostatki.adapters.http import system
+from ostatki.adapters.http import bookings, system
 from ostatki.adapters.http.middleware import request_context
 from ostatki.config import Settings, get_settings
 from ostatki.logging import configure_logging
@@ -27,6 +27,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(BaseHTTPMiddleware, dispatch=request_context)
     app.include_router(system.router)
+    app.include_router(bookings.router)
 
     # Handlers receive settings through the dependency mechanism; the
     # instance built here is the one they get.
