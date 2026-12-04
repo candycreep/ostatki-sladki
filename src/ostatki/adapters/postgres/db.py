@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from uuid import UUID
 
 import asyncpg
+import structlog
 from asyncpg.pool import PoolConnectionProxy
 
 # A connection of the pool, or one opened directly (tests): the same interface
@@ -20,12 +21,17 @@ COMMAND_TIMEOUT_SECONDS = 5.0
 async def create_pool(database_url: str) -> asyncpg.Pool:
     """Create the pool at start-up: a database that cannot be reached stops the
     deployment, instead of failing the first user's request."""
-    return await asyncpg.create_pool(
-        dsn=database_url,
-        min_size=POOL_MIN_SIZE,
-        max_size=POOL_MAX_SIZE,
-        command_timeout=COMMAND_TIMEOUT_SECONDS,
-    )
+    try:
+        return await asyncpg.create_pool(
+            dsn=database_url,
+            min_size=POOL_MIN_SIZE,
+            max_size=POOL_MAX_SIZE,
+            command_timeout=COMMAND_TIMEOUT_SECONDS,
+        )
+    except (OSError, asyncpg.PostgresError) as error:
+        # The reason in one record; the address is not logged — it holds the password
+        structlog.get_logger().error("database_unreachable", error=type(error).__name__)
+        raise
 
 
 class UnitOfWork:

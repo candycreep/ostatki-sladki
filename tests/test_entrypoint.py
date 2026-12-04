@@ -97,3 +97,21 @@ def test_server_does_not_install_its_own_log_format(
 
     assert server_calls[0]["log_config"] is None
     assert server_calls[0]["access_log"] is False
+
+
+async def test_unreachable_database_is_named_without_its_password(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The pool is created at start-up: an unreachable database stops the start and says
+    so in one record. The address holds the password, so it is not logged (NFR-05)."""
+    from ostatki.adapters.postgres.db import create_pool
+    from ostatki.logging import configure_logging
+
+    configure_logging("info", "production")
+
+    with pytest.raises(OSError):
+        await create_pool("postgresql://ostatki:s3cr3t-pass@127.0.0.1:9/ostatki")
+
+    out = capsys.readouterr().out
+    assert '"event": "database_unreachable"' in out
+    assert "s3cr3t-pass" not in out
