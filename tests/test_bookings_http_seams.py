@@ -1,26 +1,30 @@
-"""HTTP answers that depend on time: written after the clock became a seam.
+"""HTTP answers that depend on time or on chance: written after they became seams.
 
-The composition root is the enabling point: the test replaces the service
-factory with one that gets a fixed clock. Before refactoring the handler
-read the system clock, and «bookings closed» could not be reached over HTTP.
+The composition root is the enabling point: the test replaces both scenario
+factories with ones that get a fixed clock (and, where needed, scripted codes
+or rules). Before refactoring the handler read the system clock, and «bookings
+closed» could not be reached over HTTP. No test here reads the real date.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
-from ostatki.adapters.http.dependencies import Storage, get_booking_service
+from ostatki.adapters.http.dependencies import Storage, get_booking_service, get_offer_service
 from ostatki.adapters.logging_events import LoggingBookingEvents
 from ostatki.adapters.system import SecretPickupCodes, UuidGenerator
 from ostatki.app import create_app
 from ostatki.config import Settings
 from ostatki.domain.booking.errors import DomainError
-from ostatki.services.admission import default_booking_rules
+from ostatki.ports.pickup_codes import PickupCodeGenerator
+from ostatki.services.admission import BookingRule, default_booking_rules
 from ostatki.services.booking_service import BookingService
-from tests.doubles import FixedClock, RejectingRule
+from ostatki.services.offer_service import OfferService
+from tests.doubles import FixedClock, RejectingRule, ScriptedPickupCodes
 
 OMSK = timezone(timedelta(hours=6))
 OFFER = {
@@ -34,6 +38,44 @@ OFFER = {
 }
 
 
+def _client(
+    settings: Settings,
+    clock: FixedClock,
+    *,
+    codes: PickupCodeGenerator | None = None,
+    rules: Sequence[BookingRule] | None = None,
+    raise_server_exceptions: bool = True,
+) -> TestClient:
+    """The application with both scenarios built on the given clock."""
+    app = create_app(settings=settings)
+
+    def offer_service(request: Request) -> OfferService:
+        storage: Storage = request.app.state.storage
+        return OfferService(offers=storage.offers, clock=clock, ids=UuidGenerator())
+
+    def booking_service(request: Request) -> BookingService:
+        storage: Storage = request.app.state.storage
+        return BookingService(
+            offers=storage.offers,
+            bookings=storage.bookings,
+            clock=clock,
+            ids=UuidGenerator(),
+            codes=codes or SecretPickupCodes(),
+            events=LoggingBookingEvents(),
+            rules=default_booking_rules(storage.bookings) if rules is None else rules,
+        )
+
+    app.dependency_overrides[get_offer_service] = offer_service
+    app.dependency_overrides[get_booking_service] = booking_service
+    return TestClient(app, raise_server_exceptions=raise_server_exceptions)
+
+
+def _book(client: TestClient, offer_id: str, buyer: str = "buyer-1") -> Any:
+    return client.post(
+        "/bookings", json={"offer_id": offer_id, "buyer_id": buyer, "bundle_count": 1}
+    )
+
+
 @pytest.fixture
 def clock() -> FixedClock:
     return FixedClock(datetime(2030, 10, 14, 18, 0, tzinfo=OMSK))
@@ -41,22 +83,7 @@ def clock() -> FixedClock:
 
 @pytest.fixture
 def timed_client(settings: Settings, clock: FixedClock) -> Iterator[TestClient]:
-    app = create_app(settings=settings)
-
-    def service_with_fixed_clock(request: Request) -> BookingService:
-        storage: Storage = request.app.state.storage
-        return BookingService(
-            offers=storage.offers,
-            bookings=storage.bookings,
-            clock=clock,
-            ids=UuidGenerator(),
-            codes=SecretPickupCodes(),
-            events=LoggingBookingEvents(),
-            rules=default_booking_rules(storage.bookings),
-        )
-
-    app.dependency_overrides[get_booking_service] = service_with_fixed_clock
-    with TestClient(app) as client:
+    with _client(settings, clock) as client:
         yield client
 
 
@@ -73,9 +100,7 @@ def test_bookings_close_15_minutes_before_the_end(
     hour, minute, second = moment
     clock.moment = clock.moment.replace(hour=hour, minute=minute, second=second)
 
-    response = timed_client.post(
-        "/bookings", json={"offer_id": offer["id"], "buyer_id": "buyer-1", "bundle_count": 1}
-    )
+    response = _book(timed_client, offer["id"])
 
     assert response.status_code == status
     if status == 409:
@@ -84,32 +109,50 @@ def test_bookings_close_15_minutes_before_the_end(
         )
 
 
-def test_domain_error_without_http_mapping_is_not_hidden(settings: Settings) -> None:
+def test_offer_published_in_the_past_by_the_clock_is_rejected(
+    settings: Settings, clock: FixedClock
+) -> None:
+    """AC-01.5 «окно уже закончилось» — by the scenario's clock, not by today's date."""
+    clock.moment = datetime(2030, 10, 14, 20, 30, tzinfo=OMSK)  # the window's end
+
+    with _client(settings, clock) as client:
+        response = client.post("/bakeries/kolosok/offers", json=OFFER)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == {
+        "field": "pickup_window",
+        "message": "Окно уже закончилось",
+    }
+
+
+def test_no_free_pickup_code_is_503_not_a_hang(settings: Settings, clock: FixedClock) -> None:
+    """NFR-03: every draw returns the code the first booking already holds."""
+    codes = ScriptedPickupCodes(["ABC234"] * 20)
+
+    with _client(settings, clock, codes=codes) as client:
+        offer = client.post("/bakeries/kolosok/offers", json=OFFER).json()
+        first = _book(client, offer["id"], buyer="buyer-1")
+        second = _book(client, offer["id"], buyer="buyer-2")
+        remaining = client.get(f"/offers/{offer['id']}").json()["remaining"]
+
+    assert first.status_code == 201
+    assert second.status_code == 503
+    assert second.json()["detail"]["message"] == "Не удалось выдать код выдачи, повторите"
+    assert remaining == 3  # the rejected booking took nothing
+
+
+def test_domain_error_without_http_mapping_is_not_hidden(
+    settings: Settings, clock: FixedClock
+) -> None:
     """A new rejection nobody mapped to a status code surfaces as 500, not as a wrong 4xx."""
 
     class Unmapped(DomainError):
         pass
 
-    app = create_app(settings=settings)
-
-    def rejecting_service(request: Request) -> BookingService:
-        storage: Storage = request.app.state.storage
-        return BookingService(
-            offers=storage.offers,
-            bookings=storage.bookings,
-            clock=FixedClock(datetime(2030, 10, 14, 18, 0, tzinfo=OMSK)),
-            ids=UuidGenerator(),
-            codes=SecretPickupCodes(),
-            events=LoggingBookingEvents(),
-            rules=[RejectingRule(Unmapped("not mapped"))],
-        )
-
-    app.dependency_overrides[get_booking_service] = rejecting_service
-    with TestClient(app, raise_server_exceptions=False) as client:
+    rules = [RejectingRule(Unmapped("not mapped"))]
+    with _client(settings, clock, rules=rules, raise_server_exceptions=False) as client:
         offer = client.post("/bakeries/kolosok/offers", json=OFFER).json()
-        response = client.post(
-            "/bookings", json={"offer_id": offer["id"], "buyer_id": "b", "bundle_count": 1}
-        )
+        response = _book(client, offer["id"])
 
     assert response.status_code == 500
 
