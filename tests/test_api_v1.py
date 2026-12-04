@@ -214,3 +214,29 @@ def test_current_account_names_the_bakery_of_the_staff(api: TestClient) -> None:
 
     assert response.json()["role"] == "seller"
     assert response.json()["bakery"]["id"] == KOLOSOK
+
+
+def test_integer_written_with_a_fraction_is_an_integer(api: TestClient) -> None:
+    """Found by schemathesis: 1.0 is an integer in JSON Schema; "1" and true are not."""
+    offer = publish(api)
+    buyer = new_buyer(api)
+
+    as_float = api.post(
+        "/v1/bookings", json={"offer_id": offer["id"], "bundle_count": 1.0}, headers=buyer
+    )
+    as_string = api.post(
+        "/v1/bookings", json={"offer_id": offer["id"], "bundle_count": "1"}, headers=buyer
+    )
+
+    assert as_float.status_code == 201
+    assert as_string.status_code == 422
+
+
+def test_body_that_is_not_json_is_a_validation_error(api: TestClient) -> None:
+    """Found by schemathesis: the framework answered 400; the contract promises 422."""
+    response = api.post(
+        "/v1/auth/tokens", content=b"\xff\xfe", headers={"Content-Type": "application/json"}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["errors"][0]["field"] == "body"

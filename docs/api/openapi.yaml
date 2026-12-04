@@ -276,6 +276,7 @@ paths:
               examples:
                 offer: { $ref: '#/components/examples/Offer' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /v1/bakeries/{bakery_id}/offers:
     post:
@@ -504,6 +505,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /v1/bookings/{booking_id}/cancellation:
     post:
@@ -551,6 +553,7 @@ paths:
                 detail: 'Если не придёте, бронь станет «не забрана» в 20:30'
                 not_collected_at: '2030-10-14T20:30:00+06:00'
                 request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /v1/bakeries/{bakery_id}/bookings:
     get:
@@ -678,6 +681,7 @@ components:
       name: booking_id
       in: path
       required: true
+      description: Идентификатор не в формате UUID — 422
       schema: { type: string, format: uuid }
       example: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d
     Date:

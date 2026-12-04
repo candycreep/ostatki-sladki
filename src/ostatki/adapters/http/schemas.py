@@ -6,10 +6,10 @@ the fields of the stored object would let a client set the owner or the state
 """
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from ostatki.domain.booking.model import Booking, BookingStatus
 from ostatki.ports.catalog import BakeryCard, OfferListing
@@ -17,6 +17,19 @@ from ostatki.ports.catalog import BakeryCard, OfferListing
 
 class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+def _json_integer(value: object) -> object:
+    """An integer as JSON Schema sees it: 3 and 3.0 are integers, "3" and true are not.
+    Found by schemathesis: a strict model refused 3.0, which the contract allows."""
+    if isinstance(value, (bool, str)):
+        raise ValueError("an integer is expected")
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+JsonInteger = Annotated[int, BeforeValidator(_json_integer)]
 
 
 class NewAccountBody(_Request):
@@ -39,16 +52,16 @@ class NewOfferBody(_Request):
 
     title: str = Field(max_length=120)
     contents: str = Field(max_length=1000)
-    regular_price_kopecks: int = Field(le=10_000_000, strict=True)
-    reduced_price_kopecks: int = Field(le=10_000_000, strict=True)
-    bundle_count: int = Field(strict=True)
+    regular_price_kopecks: JsonInteger = Field(le=10_000_000)
+    reduced_price_kopecks: JsonInteger = Field(le=10_000_000)
+    bundle_count: JsonInteger
     pickup_starts_at: datetime
     pickup_ends_at: datetime
 
 
 class NewBookingBody(_Request):
     offer_id: UUID
-    bundle_count: int = Field(ge=1, le=3, strict=True)
+    bundle_count: JsonInteger = Field(ge=1, le=3)
     # buyer_id is NOT accepted: the buyer comes from the access token
 
 

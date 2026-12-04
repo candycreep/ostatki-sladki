@@ -232,6 +232,8 @@ async def _validation(request: Request, error: Exception) -> JSONResponse:
     for item in error.errors():
         location = [str(part) for part in item["loc"]]
         field = location[-1] if len(location) > 1 else location[0]
+        if item["type"] == "json_invalid" or field.isdigit():  # the body as a whole
+            field = "body"
         if location[0] == "header":
             field = field.replace("_", "-").title()
         message = _VALIDATION_MESSAGES.get(item["type"], item["msg"])
@@ -242,6 +244,8 @@ async def _validation(request: Request, error: Exception) -> JSONResponse:
 async def _framework(request: Request, error: Exception) -> JSONResponse:
     """404 of an unknown path, 405 of a wrong method — in the same format."""
     assert isinstance(error, StarletteHTTPException)
+    if error.status_code == 400:  # the body could not be read as JSON: the contract says 422
+        return _invalid(request, [{"field": "body", "message": "Тело не разобрано как JSON"}])
     titles = {404: "Не найдено", 405: "Метод не поддерживается"}
     return problem(
         request,

@@ -240,6 +240,52 @@ jobs:
           docker compose up -d --wait
           test "$(db_query 'SELECT id FROM smoke_marker')" = 41
 
+  contract:
+    name: API contract holds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+
+      - name: Specification is valid OpenAPI
+        run: npx --yes @redocly/cli@2.87.0 lint docs/api/openapi.yaml
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python and dependencies
+        run: uv sync --frozen
+
+      - name: Specification matches the implementation
+        run: uv run pytest tests/test_openapi_contract.py
+
+      - name: Authorisation and token tests
+        env:
+          TESTCONTAINERS_RYUK_DISABLED: "true"
+        run: uv run pytest tests/test_authorisation.py tests/test_auth.py
+
+      - name: Responses conform to the schemas (schemathesis)
+        run: |
+          set -euo pipefail
+          trap 'docker compose down -v' EXIT
+          docker compose up -d --build --wait
+          for f in seeds/*.sql; do docker compose exec -T db psql -q -U ostatki -d ostatki < "$f"; done
+          token=$(curl -fsS -X POST http://localhost:8080/v1/auth/tokens \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"buyer1@example.com","password":"buyer1-dev-password"}' \
+            | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+          # Excluded on purpose, see docs/api/README.md «Находки schemathesis»:
+          # /v1/places answers 503 without an address service, which CI does not have;
+          # positive_data_acceptance — the domain refuses schema-valid data by its rules
+          # (a window in the past, a damaged cursor), and that refusal is the contract
+          uv run schemathesis run docs/api/openapi.yaml --url http://localhost:8080 \
+            --checks all --exclude-checks positive_data_acceptance \
+            --exclude-path /v1/places --max-examples 30 \
+            -H "Authorization: Bearer $token"
+
   boundaries:
     name: Layer boundaries hold (ADR-0003)
     runs-on: ubuntu-latest
