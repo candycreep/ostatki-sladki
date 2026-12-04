@@ -1,0 +1,53 @@
+# Локальное окружение: сервис API и PostgreSQL. Службы — подмножество
+# контейнеров с диаграммы docs/architecture/c4/container.mmd; брокер и
+# обработчик событий появятся в ЛР 6А, браузерное приложение — в ЛР 8.
+name: ostatki
+
+services:
+  api:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-0.0.0-dev}
+    ports:
+      - "8080:8080"
+    environment:
+      # Хост — имя службы db: внутри сети Compose localhost — это сам контейнер
+      DATABASE_URL: postgresql://ostatki:ostatki@db:5432/ostatki
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      PORT: 8080
+    depends_on:
+      db:
+        # Ждать, пока база начнёт принимать соединения, а не только запуска контейнера
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      # Пароль в файле допустим только потому, что это локальное учебное окружение
+      POSTGRES_USER: ostatki
+      POSTGRES_PASSWORD: ostatki
+      POSTGRES_DB: ostatki
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ostatki -d ostatki"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    # Порт наружу не публикуется: сервис обращается к базе по внутренней сети.
+    # Для подключения клиентом с машины раскомментируйте строки ниже.
+    # ports:
+    #   - "5432:5432"
+
+volumes:
+  pgdata:

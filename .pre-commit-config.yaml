@@ -1,0 +1,9 @@
+# Хуки перед коммитом: формат и линтер для файлов Python.
+# Установка один раз после клонирования: uvx pre-commit install
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format

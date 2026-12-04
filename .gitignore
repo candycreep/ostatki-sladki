@@ -1,8 +1,20 @@
 .DS_Store
-.env
-.env.*
 .idea/
 .vscode/
 node_modules/
+
+# Локальная конфигурация: в ней пароли. В репозитории — только перечень переменных
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
