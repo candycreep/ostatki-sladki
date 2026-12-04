@@ -20,6 +20,11 @@ COPY README.md ./
 COPY src/ ./src/
 RUN uv sync --frozen --no-dev
 
+# Migrations travel with the code that needs them: one image, one version of the
+# schema. They are run by the one-off service `migrate` (compose.yaml), not at start-up
+COPY alembic.ini ./
+COPY migrations/ ./migrations/
+
 # The process does not need root
 RUN useradd --create-home --uid 10001 appuser \
     && chown -R appuser:appuser /app
