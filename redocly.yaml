@@ -1,0 +1,7 @@
+# Rules of `redocly lint` for docs/api/openapi.yaml
+extends:
+  - recommended
+rules:
+  # The only server is the local development one on purpose: the stand appears
+  # in lab 6B, and an address that does not exist yet would mislead the client
+  no-server-example.com: off
