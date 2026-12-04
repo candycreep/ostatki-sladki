@@ -1,0 +1,62 @@
+"""Hand-written test doubles. Conformance to the ports is checked by mypy, not at run time.
+
+No unittest.mock: a MagicMock accepts any method name, so renaming a port
+method would leave tests green while the code no longer works.
+"""
+
+from collections.abc import Iterable
+from datetime import datetime
+
+from ostatki.domain.booking.model import BookingCreated, PickupCode
+from ostatki.services.admission import BookingAttempt
+
+
+class FixedClock:
+    """Stub: «now» is whatever the test says."""
+
+    def __init__(self, moment: datetime) -> None:
+        self.moment = moment
+
+    def now(self) -> datetime:
+        return self.moment
+
+
+class SequentialIds:
+    """Stub: predictable identifiers id-1, id-2, …"""
+
+    def __init__(self) -> None:
+        self._counter = 0
+
+    def next_id(self) -> str:
+        self._counter += 1
+        return f"id-{self._counter}"
+
+
+class ScriptedPickupCodes:
+    """Stub: hands out the given codes in order — including the same code twice."""
+
+    def __init__(self, codes: Iterable[str]) -> None:
+        self._codes = iter(codes)
+
+    def next_code(self) -> PickupCode:
+        return PickupCode(next(self._codes))
+
+
+class SpyBookingEvents:
+    """Spy: records published events so that the test can assert on them."""
+
+    def __init__(self) -> None:
+        self.created: list[BookingCreated] = []
+
+    def booking_created(self, event: BookingCreated) -> None:
+        self.created.append(event)
+
+
+class RejectingRule:
+    """Stub link of the admission chain: rejects every attempt with the given error."""
+
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    def check(self, attempt: BookingAttempt) -> None:
+        raise self._error

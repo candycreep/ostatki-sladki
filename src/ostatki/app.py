@@ -2,9 +2,11 @@
 
 import structlog
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from ostatki.adapters.http import system
+from ostatki.adapters.http import bookings, system
+from ostatki.adapters.http.dependencies import Storage
 from ostatki.adapters.http.middleware import internal_server_error, request_context
 from ostatki.config import Settings, get_settings
 from ostatki.logging import configure_logging
@@ -28,6 +30,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(BaseHTTPMiddleware, dispatch=request_context)
     app.add_exception_handler(500, internal_server_error)
     app.include_router(system.router)
+    app.include_router(bookings.router)
+    app.add_exception_handler(RequestValidationError, bookings.invalid_body)
+    app.state.storage = Storage()
 
     # Handlers receive settings through the dependency mechanism; the
     # instance built here is the one they get.

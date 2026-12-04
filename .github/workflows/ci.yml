@@ -123,7 +123,7 @@ jobs:
         run: uv run ruff check .
 
       - name: Type check
-        run: uv run mypy src/ tests/
+        run: uv run mypy src/ tests/ scripts/
 
       - name: Tests (NFR-07 — no longer than 60 s, coverage at least 70 %)
         run: |
@@ -197,3 +197,71 @@ jobs:
           docker compose down
           docker compose up -d --wait
           test "$(db_query 'SELECT id FROM smoke_marker')" = 41
+
+  boundaries:
+    name: Layer boundaries hold (ADR-0003)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Domain and scenarios do not depend on frameworks and drivers
+        run: |
+          if grep -rnE "fastapi|starlette|pydantic|sqlalchemy|asyncpg|httpx|aio_pika" \
+               src/ostatki/domain src/ostatki/services src/ostatki/ports; then
+            echo "Предметная область, сценарии и порты не должны зависеть от каркаса и драйверов"
+            exit 1
+          fi
+
+      - name: Inner layers do not know the adapters
+        run: |
+          if grep -rnE "ostatki\.adapters" src/ostatki/domain src/ostatki/services src/ostatki/ports; then
+            echo "Зависимость направлена от адаптера к порту, а не наоборот"
+            exit 1
+          fi
+
+      - name: Booking context does not import the bakeries context
+        run: |
+          if grep -rn "domain.bakeries" src/ostatki/domain/booking; then
+            echo "Контексты обмениваются идентификаторами и значениями, не импортами"
+            exit 1
+          fi
+
+  language:
+    name: Glossary matches the code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Every code name from the glossary exists in the code
+        run: |
+          set -euo pipefail
+          failed=0
+          # Only the first table (terms); column 3 is "name in code",
+          # column 6 is "state": a row with a non-empty state is not implemented yet.
+          names=$(awk -F'|' '
+            /^\| *Термин *\|/ && !seen { seen = 1; in_table = 1; next }
+            in_table && /^\|[ :-]+\|/  { next }
+            in_table && !/^\|/         { exit }
+            in_table {
+              state = $6; gsub(/[ \t]/, "", state)
+              if (state == "" && match($3, /`[A-Za-z_][A-Za-z0-9_]*`/))
+                print substr($3, RSTART + 1, RLENGTH - 2)
+            }
+          ' docs/domain/ubiquitous-language.md | sort -u)
+          [ -n "$names" ] || { echo "Не найдено ни одного имени в глоссарии"; exit 1; }
+          for name in $names; do
+            grep -rqw "$name" src/ || { echo "В коде нет: $name"; failed=1; }
+          done
+          exit $failed
+
+      - name: Forbidden words do not appear in the code
+        run: |
+          set -euo pipefail
+          failed=0
+          for word in Manager Data Helper Util Info Processor Order Reservation Client Customer Product; do
+            if grep -rnE "class [A-Za-z]*${word}\b" src/; then
+              echo "Имя не из языка предметной области: *${word}"
+              failed=1
+            fi
+          done
+          exit $failed
