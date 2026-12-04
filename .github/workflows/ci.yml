@@ -100,3 +100,80 @@ jobs:
               || { echo "НЕ ОТРИСОВЫВАЕТСЯ: $file"; failed=1; }
           done
           exit $failed
+
+  backend:
+    name: Backend checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python and dependencies
+        run: uv sync --frozen
+
+      # Fast checks first: they fail in seconds what tests would find a minute later
+      - name: Format check
+        run: uv run ruff format --check .
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Type check
+        run: uv run mypy src/ tests/
+
+      - name: Tests (NFR-07 — no longer than 60 s, coverage at least 70 %)
+        run: |
+          timeout 60 uv run pytest \
+            --cov=src/ostatki --cov-report=term-missing --cov-fail-under=70
+
+  image:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags are needed for git describe
+
+      - name: Build image
+        run: |
+          echo "APP_VERSION=$(git describe --tags --always)" >> "$GITHUB_ENV"
+          docker build -t ostatki:ci --build-arg APP_VERSION="$(git describe --tags --always)" .
+
+      - name: Development tools are not in the image
+        run: |
+          if docker run --rm ostatki:ci python -c "import pytest" 2>/dev/null; then
+            echo "pytest есть в образе: потерян флаг --no-dev"
+            exit 1
+          fi
+
+      - name: Container answers /health and reports its version
+        run: |
+          # The service does not connect to the database yet (lab 4A):
+          # a placeholder address is enough for the settings check.
+          docker run -d --name probe \
+            -e DATABASE_URL=postgresql://b:b@localhost:5432/b \
+            -e ENVIRONMENT=production \
+            -p 8080:8080 ostatki:ci
+          for i in $(seq 1 20); do
+            curl -fsS http://localhost:8080/health && break || sleep 1
+          done
+          curl -fsS http://localhost:8080/health
+          version=$(curl -fsS http://localhost:8080/version | python3 -c "import sys,json; print(json.load(sys.stdin)['version'])")
+          echo "version: $version, expected: $APP_VERSION"
+          [ "$version" = "$APP_VERSION" ]
+
+      - name: Container log is JSON, without e-mail addresses (NFR-05)
+        run: |
+          curl -fsS -H "X-Request-Id: ci-probe" http://localhost:8080/version > /dev/null
+          docker logs probe > container.log 2>&1
+          python3 -c "import json; [json.loads(l) for l in open('container.log') if l.strip()]; print('all lines parse')"
+          grep -q '"request_id": "ci-probe"' container.log
+          if grep -nE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' container.log; then
+            echo "В журнале адрес почты"
+            exit 1
+          fi
+          docker rm -f probe

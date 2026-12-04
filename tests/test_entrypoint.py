@@ -1,9 +1,9 @@
 """python -m ostatki: settings are checked before the server starts."""
 
+import json
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
 
 from ostatki import __main__ as entrypoint
 from ostatki.config import get_settings
@@ -30,12 +30,46 @@ def server_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
 
 def test_service_does_not_start_without_database_url(
-    server_calls: list[dict[str, Any]],
+    server_calls: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with pytest.raises(ValidationError, match="database_url"):
+    with pytest.raises(SystemExit) as stop:
         entrypoint.main()
 
+    record = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert stop.value.code == 1
+    assert record["event"] == "settings_invalid"
+    assert record["error"] == "ValidationError"
+    assert record["problems"][0]["field"] == "database_url"
+    assert record["problems"][0]["type"] == "missing"
     assert server_calls == []
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "field"),
+    [
+        ("DATABASE_URL", "mysql://ostatki:s3cr3t-pass@db:3306/ostatki", "database_url"),
+        ("PORT", "s3cr3t-pass", "port"),
+    ],
+    ids=["database-url", "port"],
+)
+def test_rejected_value_is_not_quoted_in_the_log(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    server_calls: list[dict[str, Any]],
+    name: str,
+    value: str,
+    field: str,
+) -> None:
+    """The field is named; its value — possibly a password — is not (NFR-05)."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db:5432/ostatki")
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(SystemExit):
+        entrypoint.main()
+
+    output = capsys.readouterr().out
+    assert field in output
+    assert "s3cr3t-pass" not in output
 
 
 def test_server_is_started_with_settings_from_environment(
