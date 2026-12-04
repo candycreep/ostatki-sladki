@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from ostatki.adapters.http import system
-from ostatki.adapters.http.middleware import request_context
+from ostatki.adapters.http.middleware import internal_server_error, request_context
 from ostatki.config import Settings, get_settings
 from ostatki.logging import configure_logging
 
@@ -26,6 +26,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json",
     )
     app.add_middleware(BaseHTTPMiddleware, dispatch=request_context)
+    app.add_exception_handler(500, internal_server_error)
     app.include_router(system.router)
 
     # Handlers receive settings through the dependency mechanism; the

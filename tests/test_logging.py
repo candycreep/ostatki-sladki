@@ -117,8 +117,9 @@ def test_fields_bound_in_one_request_do_not_leak_into_the_next(
     assert "offer_id" not in second[0]
 
 
+@pytest.mark.parametrize("incoming", ["req-1", None], ids=["provided", "generated"])
 def test_failed_request_is_logged_with_its_id(
-    logged_settings: Settings, capsys: pytest.CaptureFixture[str]
+    logged_settings: Settings, capsys: pytest.CaptureFixture[str], incoming: str | None
 ) -> None:
     app = create_app(settings=logged_settings)
 
@@ -127,12 +128,16 @@ def test_failed_request_is_logged_with_its_id(
 
     app.add_api_route("/fails", fails)
     with TestClient(app, raise_server_exceptions=False) as client:
-        response = client.get("/fails", headers={REQUEST_ID_HEADER: "req-1"})
+        response = client.get("/fails", headers={REQUEST_ID_HEADER: incoming} if incoming else {})
 
     failed = [r for r in _records(capsys.readouterr().out) if r["event"] == "request_failed"]
 
     assert response.status_code == 500
-    assert failed[0]["request_id"] == "req-1"
+    returned = response.headers[REQUEST_ID_HEADER]
+    assert returned
+    assert failed[0]["request_id"] == returned
+    if incoming:
+        assert returned == incoming
     assert failed[0]["level"] == "error"
     assert "RuntimeError: boom" in failed[0]["exception"]
 
