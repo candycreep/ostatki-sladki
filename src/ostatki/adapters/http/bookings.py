@@ -5,7 +5,7 @@ tokens (tech debt Д-4). The shape of error answers is the one the API had
 before the refactoring: {"detail": {"field": …, "message": …}} for 422.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -17,7 +17,15 @@ from pydantic import BaseModel, Field, StrictInt, StrictStr
 from ostatki.adapters.http.dependencies import get_booking_service, get_offer_service
 from ostatki.domain.booking import errors
 from ostatki.domain.booking.ids import BakeryId, BuyerId, OfferId
-from ostatki.domain.booking.model import Booking, Offer
+from ostatki.domain.booking.model import (
+    BOOKING_CUTOFF_BEFORE_END,
+    MAX_BUNDLES_PER_BOOKING,
+    MAX_BUNDLES_PER_OFFER,
+    MAX_PICKUP_WINDOW,
+    MIN_PICKUP_WINDOW,
+    Booking,
+    Offer,
+)
 from ostatki.services.booking_service import BookingRequest, BookingService
 from ostatki.services.offer_service import OfferService, PublishOffer
 
@@ -26,7 +34,22 @@ router = APIRouter(tags=["bookings"])
 _FILLED = "Поле не заполнено"
 _INTEGER = "Нужно целое число"
 _ISO_TIME = "Время в формате ISO 8601"
-_BOOKING_COUNT = "Количество наборов — целое от 1 до 3"
+
+
+def _minutes(span: timedelta) -> int:
+    return int(span.total_seconds()) // 60
+
+
+# Messages quote the domain's limits instead of repeating them: a changed limit changes
+# the answer too. Today's text is the original one (scripts/compare_with_baseline.py).
+_BOOKING_COUNT = f"Количество наборов — целое от 1 до {MAX_BUNDLES_PER_BOOKING}"
+_WINDOW_LENGTH = (
+    f"Окно выдачи от {_minutes(MIN_PICKUP_WINDOW)} минут"
+    f" до {_minutes(MAX_PICKUP_WINDOW) // 60} часов"
+)
+_BOOKINGS_CLOSED = (
+    f"Приём броней закрыт: до конца выдачи меньше {_minutes(BOOKING_CUTOFF_BEFORE_END)} минут"
+)
 
 # Domain error → (status, field, message). Knowledge of HTTP lives here, not in the domain.
 _INVALID_INPUT: dict[type[errors.DomainError], tuple[str, str]] = {
@@ -34,13 +57,16 @@ _INVALID_INPUT: dict[type[errors.DomainError], tuple[str, str]] = {
     errors.BlankContents: ("contents", _FILLED),
     errors.NonPositivePrice: ("reduced_price_kopecks", "Цена больше нуля"),
     errors.ReducedPriceNotBelowRegular: ("reduced_price_kopecks", "Сниженная цена меньше обычной"),
-    errors.OfferBundleCountOutOfRange: ("bundle_count", "От 1 до 50 наборов"),
+    errors.OfferBundleCountOutOfRange: ("bundle_count", f"От 1 до {MAX_BUNDLES_PER_OFFER} наборов"),
     errors.PickupWindowWithoutTimeZone: ("pickup_window", "Нужен часовой пояс"),
-    errors.PickupWindowLengthOutOfRange: ("pickup_window", "Окно выдачи от 15 минут до 4 часов"),
+    errors.PickupWindowLengthOutOfRange: ("pickup_window", _WINDOW_LENGTH),
     errors.PickupWindowSpansTwoDays: ("pickup_window", "Окно выдачи в пределах одних суток"),
     errors.PickupWindowEnded: ("pickup_window", "Окно уже закончилось"),
     errors.TooFewBundles: ("bundle_count", _BOOKING_COUNT),
-    errors.TooManyBundles: ("bundle_count", "Не больше 3 наборов в одной брони"),
+    errors.TooManyBundles: (
+        "bundle_count",
+        f"Не больше {MAX_BUNDLES_PER_BOOKING} наборов в одной брони",
+    ),
 }
 
 
@@ -198,9 +224,7 @@ def _http_error(error: errors.DomainError) -> HTTPException:
                 {"message": "У вас уже есть бронь на это предложение", "booking_id": booking_id},
             )
         case errors.BookingsClosed():
-            return HTTPException(
-                409, {"message": "Приём броней закрыт: до конца выдачи меньше 15 минут"}
-            )
+            return HTTPException(409, {"message": _BOOKINGS_CLOSED})
         case errors.PickupCodesExhausted():
             return HTTPException(503, {"message": "Не удалось выдать код выдачи, повторите"})
         case errors.NotEnoughBundles(available=0):
