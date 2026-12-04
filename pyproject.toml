@@ -1,0 +1,50 @@
+[project]
+name = "ostatki"
+version = "0.6.0"
+description = "Остатки сладки: остатки дня пекарен со скидкой, бронь и выдача по коду"
+readme = "README.md"
+authors = [
+    { name = "Ivanov Dmitry", email = "165585237+ExploringTheWilderness@users.noreply.github.com" },
+    { name = "Kobelev Vladislav", email = "159001839+candycreep@users.noreply.github.com" },
+]
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi[standard]>=0.165.1",
+    "pydantic-settings>=2.16.4",
+    "structlog>=26.1.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.9.28,<0.10.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.13"
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_return_any = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+pythonpath = ["."]  # tests import shared helpers: from tests.doubles import ...
+
+[tool.coverage.run]
+branch = true
