@@ -10,11 +10,11 @@ from fastapi.testclient import TestClient
 
 from ostatki.app import create_app
 from ostatki.config import Settings
+from tests.database import POSTGRES_IMAGE, ROOT, alembic_config
 from tests.doubles import memory_storage
 
 if TYPE_CHECKING:  # heavy imports only where the database is used
     import asyncpg
-    from alembic.config import Config
     from testcontainers.community.postgres import PostgresContainer
 
     from ostatki.adapters.postgres.db import Connection
@@ -64,19 +64,6 @@ def client(settings: Settings) -> Iterator[TestClient]:
 # The container is started once per test run (seconds), migrations are applied once.
 # Repository tests are isolated by rolling back a transaction (microseconds); tests of
 # concurrent requests need committed rows and use their own fresh identifiers.
-
-ROOT = Path(__file__).resolve().parents[1]  # tests run in a temporary directory
-POSTGRES_IMAGE = "postgres:17-alpine"  # the version of compose.yaml
-
-
-def alembic_config(database_url: str) -> "Config":
-    from alembic.config import Config
-
-    config = Config(str(ROOT / "alembic.ini"))
-    config.set_main_option("script_location", str(ROOT / "migrations"))
-    config.set_main_option("sqlalchemy.url", database_url)
-    config.attributes["configure_logger"] = False  # keep the structured log handlers
-    return config
 
 
 @pytest.fixture(scope="session")
