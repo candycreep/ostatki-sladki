@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 
 import structlog
 from fastapi import Request, Response
+from starlette.responses import PlainTextResponse
 
 REQUEST_ID_HEADER = "X-Request-Id"
 
@@ -47,6 +48,16 @@ async def request_context(
     )
     response.headers[REQUEST_ID_HEADER] = request_id
     return response
+
+
+async def internal_server_error(request: Request, exc: Exception) -> Response:
+    """The server creates this response outside the request middleware."""
+    request_id = getattr(request.state, "request_id", None)
+    return PlainTextResponse(
+        "Internal Server Error",
+        status_code=500,
+        headers={REQUEST_ID_HEADER: request_id} if request_id else None,
+    )
 
 
 def _elapsed_ms(started: float) -> int:

@@ -134,6 +134,15 @@ def main() -> int:
         bodies = [OFFER]
         bodies += [{**OFFER, k: v} for k, values in OFFER_VARIANTS.items() for v in values]
         bodies += [{k: v for k, v in OFFER.items() if k != dropped} for dropped in OFFER]
+        bodies.extend(
+            [
+                {**OFFER, "title": "  ", "bundle_count": "6"},
+                {**OFFER, "contents": "", "regular_price_kopecks": False},
+                {**OFFER, "bundle_count": 51, "pickup_starts_at": "x"},
+                {**OFFER, "reduced_price_kopecks": 0, "pickup_ends_at": None},
+                {**OFFER, "reduced_price_kopecks": 0, "bundle_count": "6"},
+            ]
+        )
         for body in bodies:
             compare(
                 f"publish {body}",

@@ -12,7 +12,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field, StrictInt, StrictStr
+from pydantic import (
+    BaseModel,
+    Field,
+    StrictInt,
+    StrictStr,
+    StringConstraints,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticKnownError
 
 from ostatki.adapters.http.dependencies import get_booking_service, get_offer_service
 from ostatki.domain.booking import errors
@@ -25,6 +35,8 @@ from ostatki.domain.booking.model import (
     MIN_PICKUP_WINDOW,
     Booking,
     Offer,
+    Price,
+    require_bundles_per_offer,
 )
 from ostatki.services.booking_service import BookingRequest, BookingService
 from ostatki.services.offer_service import OfferService, PublishOffer
@@ -72,14 +84,44 @@ _INVALID_INPUT: dict[type[errors.DomainError], tuple[str, str]] = {
 }
 
 
-class PublishOfferBody(BaseModel):
-    title: StrictStr
-    contents: StrictStr
+NonBlankText = Annotated[StrictStr, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class JsonObjectBody(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def require_json_object(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            raise PydanticKnownError("dict_type")
+        return value
+
+
+class PublishOfferBody(JsonObjectBody):
+    title: NonBlankText
+    contents: NonBlankText
     regular_price_kopecks: StrictInt
     reduced_price_kopecks: StrictInt
     bundle_count: StrictInt = Field(examples=[6])
     pickup_starts_at: StrictStr = Field(examples=["2030-10-14T19:00:00+06:00"])
     pickup_ends_at: StrictStr = Field(examples=["2030-10-14T20:30:00+06:00"])
+
+    @field_validator("bundle_count")
+    @classmethod
+    def validate_price_and_count(cls, count: int, info: ValidationInfo) -> int:
+        """The original API checked all integer types, then price and quantity, then dates."""
+        # Pydantic omits earlier fields that failed validation. Keep their error first.
+        if {
+            "title",
+            "contents",
+            "regular_price_kopecks",
+            "reduced_price_kopecks",
+        } <= info.data.keys():
+            try:
+                Price(info.data["regular_price_kopecks"], info.data["reduced_price_kopecks"])
+                require_bundles_per_offer(count)
+            except errors.DomainError as error:
+                raise _http_error(error) from error
+        return count
 
 
 class OfferResponse(BaseModel):
@@ -112,7 +154,7 @@ class OfferResponse(BaseModel):
         )
 
 
-class CreateBookingBody(BaseModel):
+class CreateBookingBody(JsonObjectBody):
     # Field order is the order of checks: with several bad fields the first one is named,
     # as before the refactoring (buyer, then offer, then count).
     buyer_id: StrictStr = Field(min_length=1)  # until lab 4B: from the access token

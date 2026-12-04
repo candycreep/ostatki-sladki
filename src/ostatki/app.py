@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from ostatki.adapters.http import bookings, system
-from ostatki.adapters.http.middleware import request_context
+from ostatki.adapters.http.middleware import internal_server_error, request_context
 from ostatki.adapters.postgres.db import POOL_MAX_SIZE, create_pool
 from ostatki.adapters.storage import PostgresStorage, Storage
 from ostatki.config import Settings, get_settings
@@ -52,6 +52,7 @@ def create_app(settings: Settings | None = None, storage: Storage | None = None)
         lifespan=lifespan,
     )
     app.add_middleware(BaseHTTPMiddleware, dispatch=request_context)
+    app.add_exception_handler(500, internal_server_error)
     app.include_router(system.router)
     app.include_router(bookings.router)
     app.add_exception_handler(RequestValidationError, bookings.invalid_body)

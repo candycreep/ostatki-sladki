@@ -220,6 +220,26 @@ jobs:
           [ "$count" = "1" ]
           docker compose down -v
 
+      - name: Compose starts PostgreSQL, preserves data and keeps liveness independent
+        env:
+          COMPOSE_PROJECT_NAME: ostatki-ci
+        run: |
+          set -euo pipefail
+          trap 'docker compose down -v' EXIT
+          docker compose up --build -d --wait
+          db_query() {
+            docker compose exec -T db psql -v ON_ERROR_STOP=1 -U ostatki -d ostatki -Atc "$1"
+          }
+          db_query "CREATE TABLE smoke_marker (id integer PRIMARY KEY)"
+          db_query "INSERT INTO smoke_marker VALUES (41)"
+          curl --fail --silent --show-error --retry 10 --retry-connrefused http://localhost:8080/version |
+            jq -e --arg version "$APP_VERSION" '.version == $version'
+          docker compose stop db
+          curl -fsS http://localhost:8080/health | jq -e '.status == "ok"'
+          docker compose down
+          docker compose up -d --wait
+          test "$(db_query 'SELECT id FROM smoke_marker')" = 41
+
   boundaries:
     name: Layer boundaries hold (ADR-0003)
     runs-on: ubuntu-latest
