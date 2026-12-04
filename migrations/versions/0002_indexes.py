@@ -25,15 +25,11 @@ def upgrade() -> None:
             ON bookings (bakery_id, pickup_code)
     """)
 
-    # The buyer's created booking on an offer (find_active, AC-03.6).
-    # Hypothesis, to be checked by the query plan: a plain index on
-    # (buyer_id, offer_id) for the lookup by buyer first.
-    op.execute("""
-        CREATE INDEX bookings_buyer_offer_idx
-            ON bookings (buyer_id, offer_id)
-    """)
+    # The buyer's created booking on an offer (find_active, AC-03.6) is served by
+    # the partial unique index bookings_one_active_per_buyer of 0001. A separate
+    # (buyer_id, offer_id) index from the first draft is not used by the plan even
+    # when it exists (docs/architecture/data-notes.md, 50 000 bookings) — removed.
 
 
 def downgrade() -> None:
-    op.execute("DROP INDEX bookings_buyer_offer_idx")
     op.execute("DROP INDEX bookings_bakery_code_idx")
