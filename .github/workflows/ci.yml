@@ -17,7 +17,7 @@ jobs:
           set -euo pipefail
           found=$(grep -nE '^\|' docs/traceability.md \
             | grep -vE '^[0-9]+:\|[-:| ]+$' \
-            | grep -vE '^[0-9]+:\| (ID|Критерий|Шаг пути) ' \
+            | grep -vE '^[0-9]+:\| (ID|Критерий|Шаг пути|Что в системе) ' \
             | grep -vE '(FR|NFR|BR|C)-[0-9]+' || true)
           if [ -n "$found" ]; then
             echo "Строки матрицы без идентификатора требования:"
