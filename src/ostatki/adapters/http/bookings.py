@@ -1,177 +1,235 @@
-"""Offers and bookings. Written the straightforward way, to be refactored in module 08."""
+"""HTTP layer of offers and bookings: request ↔ scenario, domain error ↔ status code.
 
-import secrets
-import uuid
-from datetime import UTC, datetime
+The paths have no /v1 and the buyer comes in the body until lab 4B adds
+tokens (tech debt Д-4). The shape of error answers is the one the API had
+before the refactoring: {"detail": {"field": …, "message": …}} for 422.
+"""
 
-import structlog
-from fastapi import APIRouter, HTTPException
+from datetime import datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field, StrictInt, StrictStr
+
+from ostatki.adapters.http.dependencies import get_booking_service, get_offer_service
+from ostatki.domain.booking import errors
+from ostatki.domain.booking.ids import BakeryId, BuyerId, OfferId
+from ostatki.domain.booking.model import Booking, Offer
+from ostatki.services.booking_service import BookingRequest, BookingService
+from ostatki.services.offer_service import OfferService, PublishOffer
 
 router = APIRouter(tags=["bookings"])
 
-# Хранилище: словари на уровне модуля
-_OFFERS: dict[str, dict] = {}
-_BOOKINGS: dict[str, dict] = {}
+_FILLED = "Поле не заполнено"
+_INTEGER = "Нужно целое число"
+_ISO_TIME = "Время в формате ISO 8601"
+_BOOKING_COUNT = "Количество наборов — целое от 1 до 3"
 
-CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+# Domain error → (status, field, message). Knowledge of HTTP lives here, not in the domain.
+_INVALID_INPUT: dict[type[errors.DomainError], tuple[str, str]] = {
+    errors.BlankTitle: ("title", _FILLED),
+    errors.BlankContents: ("contents", _FILLED),
+    errors.NonPositivePrice: ("reduced_price_kopecks", "Цена больше нуля"),
+    errors.ReducedPriceNotBelowRegular: ("reduced_price_kopecks", "Сниженная цена меньше обычной"),
+    errors.OfferBundleCountOutOfRange: ("bundle_count", "От 1 до 50 наборов"),
+    errors.PickupWindowWithoutTimeZone: ("pickup_window", "Нужен часовой пояс"),
+    errors.PickupWindowLengthOutOfRange: ("pickup_window", "Окно выдачи от 15 минут до 4 часов"),
+    errors.PickupWindowSpansTwoDays: ("pickup_window", "Окно выдачи в пределах одних суток"),
+    errors.PickupWindowEnded: ("pickup_window", "Окно уже закончилось"),
+    errors.TooFewBundles: ("bundle_count", _BOOKING_COUNT),
+    errors.TooManyBundles: ("bundle_count", "Не больше 3 наборов в одной брони"),
+}
 
 
-@router.post("/bakeries/{bakery_id}/offers", status_code=201)
-async def publish_offer(bakery_id: str, payload: dict) -> dict:
-    for name in ("title", "contents"):
-        if not isinstance(payload.get(name), str) or not payload[name].strip():
-            raise HTTPException(422, {"field": name, "message": "Поле не заполнено"})
-    for name in ("regular_price_kopecks", "reduced_price_kopecks", "bundle_count"):
-        value = payload.get(name)
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise HTTPException(422, {"field": name, "message": "Нужно целое число"})
-    if payload["reduced_price_kopecks"] <= 0:
-        raise HTTPException(422, {"field": "reduced_price_kopecks", "message": "Цена больше нуля"})
-    if payload["reduced_price_kopecks"] >= payload["regular_price_kopecks"]:
-        raise HTTPException(
-            422, {"field": "reduced_price_kopecks", "message": "Сниженная цена меньше обычной"}
+class PublishOfferBody(BaseModel):
+    title: StrictStr
+    contents: StrictStr
+    regular_price_kopecks: StrictInt
+    reduced_price_kopecks: StrictInt
+    bundle_count: StrictInt = Field(examples=[6])
+    pickup_starts_at: StrictStr = Field(examples=["2030-10-14T19:00:00+06:00"])
+    pickup_ends_at: StrictStr = Field(examples=["2030-10-14T20:30:00+06:00"])
+
+
+class OfferResponse(BaseModel):
+    id: str
+    bakery_id: str
+    title: str
+    contents: str
+    regular_price_kopecks: int
+    reduced_price_kopecks: int
+    bundle_count: int
+    remaining: int
+    pickup_starts_at: str
+    pickup_ends_at: str
+    status: str
+
+    @classmethod
+    def of(cls, offer: Offer) -> "OfferResponse":
+        return cls(
+            id=offer.id,
+            bakery_id=offer.bakery_id,
+            title=offer.description.title,
+            contents=offer.description.contents,
+            regular_price_kopecks=offer.price.regular_kopecks,
+            reduced_price_kopecks=offer.price.reduced_kopecks,
+            bundle_count=offer.bundle_count,
+            remaining=offer.remaining,
+            pickup_starts_at=offer.window.starts_at.isoformat(),
+            pickup_ends_at=offer.window.ends_at.isoformat(),
+            status=offer.status,
         )
-    if payload["bundle_count"] < 1 or payload["bundle_count"] > 50:
-        raise HTTPException(422, {"field": "bundle_count", "message": "От 1 до 50 наборов"})
+
+
+class CreateBookingBody(BaseModel):
+    offer_id: StrictStr = Field(min_length=1)
+    buyer_id: StrictStr = Field(min_length=1)  # until lab 4B: from the access token
+    bundle_count: StrictInt = Field(examples=[2])
+
+
+class BookingResponse(BaseModel):
+    id: str
+    offer_id: str
+    bakery_id: str
+    buyer_id: str
+    bundle_count: int
+    pickup_code: str
+    status: str
+    pickup_starts_at: str
+    pickup_ends_at: str
+
+    @classmethod
+    def of(cls, booking: Booking) -> "BookingResponse":
+        return cls(
+            id=booking.id,
+            offer_id=booking.offer_id,
+            bakery_id=booking.bakery_id,
+            buyer_id=booking.buyer_id,
+            bundle_count=booking.bundle_count,
+            pickup_code=str(booking.pickup_code),
+            status=booking.status,
+            pickup_starts_at=booking.window.starts_at.isoformat(),
+            pickup_ends_at=booking.window.ends_at.isoformat(),
+        )
+
+
+@router.post("/bakeries/{bakery_id}/offers", status_code=201, response_model=OfferResponse)
+async def publish_offer(
+    bakery_id: str,
+    body: PublishOfferBody,
+    service: Annotated[OfferService, Depends(get_offer_service)],
+) -> OfferResponse:
     try:
-        starts = datetime.fromisoformat(str(payload["pickup_starts_at"]))
-        ends = datetime.fromisoformat(str(payload["pickup_ends_at"]))
-    except (KeyError, ValueError):
-        raise HTTPException(
-            422, {"field": "pickup_window", "message": "Время в формате ISO 8601"}
-        ) from None
-    if starts.tzinfo is None or ends.tzinfo is None:
-        raise HTTPException(422, {"field": "pickup_window", "message": "Нужен часовой пояс"})
-    if (ends - starts).total_seconds() < 900 or (ends - starts).total_seconds() > 14400:
-        raise HTTPException(
-            422, {"field": "pickup_window", "message": "Окно выдачи от 15 минут до 4 часов"}
+        request = PublishOffer(
+            bakery_id=BakeryId(bakery_id),
+            title=body.title,
+            contents=body.contents,
+            regular_price_kopecks=body.regular_price_kopecks,
+            reduced_price_kopecks=body.reduced_price_kopecks,
+            bundle_count=body.bundle_count,
+            pickup_starts_at=_moment(body.pickup_starts_at),
+            pickup_ends_at=_moment(body.pickup_ends_at),
         )
-    if ends.astimezone(starts.tzinfo).date() != starts.date():
-        raise HTTPException(
-            422, {"field": "pickup_window", "message": "Окно выдачи в пределах одних суток"}
-        )
-    if ends <= datetime.now(UTC):
-        raise HTTPException(422, {"field": "pickup_window", "message": "Окно уже закончилось"})
-
-    offer_id = str(uuid.uuid4())
-    _OFFERS[offer_id] = {
-        "id": offer_id,
-        "bakery_id": bakery_id,
-        "title": payload["title"].strip(),
-        "contents": payload["contents"].strip(),
-        "regular_price_kopecks": payload["regular_price_kopecks"],
-        "reduced_price_kopecks": payload["reduced_price_kopecks"],
-        "bundle_count": payload["bundle_count"],
-        "remaining": payload["bundle_count"],
-        "pickup_starts_at": starts.isoformat(),
-        "pickup_ends_at": ends.isoformat(),
-        "status": "active",
-    }
-    structlog.get_logger().info("offer_published", offer_id=offer_id, bakery_id=bakery_id)
-    return _OFFERS[offer_id]
+        offer = service.publish(request)
+    except errors.DomainError as error:
+        raise _http_error(error) from error
+    return OfferResponse.of(offer)
 
 
-@router.get("/offers/{offer_id}")
-async def get_offer(offer_id: str) -> dict:
-    if offer_id not in _OFFERS:
-        raise HTTPException(404, {"message": "Предложение не найдено"})
-    return _OFFERS[offer_id]
+@router.get("/offers/{offer_id}", response_model=OfferResponse)
+async def get_offer(
+    offer_id: str,
+    service: Annotated[OfferService, Depends(get_offer_service)],
+) -> OfferResponse:
+    offer = service.get(OfferId(offer_id))
+    if offer is None:
+        raise _http_error(errors.OfferNotFound(OfferId(offer_id)))
+    return OfferResponse.of(offer)
 
 
-@router.post("/bookings", status_code=201)
-async def create_booking(payload: dict) -> dict:
-    # --- разбор входных данных ---
-    buyer_id = payload.get("buyer_id")
-    if not isinstance(buyer_id, str) or not buyer_id:
-        raise HTTPException(422, {"field": "buyer_id", "message": "Поле не заполнено"})
-    offer_id = payload.get("offer_id")
-    if not isinstance(offer_id, str) or not offer_id:
-        raise HTTPException(422, {"field": "offer_id", "message": "Поле не заполнено"})
-    count = payload.get("bundle_count")
-    if not isinstance(count, int) or isinstance(count, bool) or count < 1:
-        raise HTTPException(
-            422, {"field": "bundle_count", "message": "Количество наборов — целое от 1 до 3"}
-        )
-
-    # --- правила ---
-    if count > 3:
-        raise HTTPException(
-            422, {"field": "bundle_count", "message": "Не больше 3 наборов в одной брони"}
-        )
-    if offer_id not in _OFFERS:
-        raise HTTPException(404, {"message": "Предложение не найдено"})
-    offer = _OFFERS[offer_id]
-
-    for existing in _BOOKINGS.values():
-        if (
-            existing["buyer_id"] == buyer_id
-            and existing["offer_id"] == offer_id
-            and existing["status"] == "created"
-        ):
-            raise HTTPException(
-                409,
-                {
-                    "message": "У вас уже есть бронь на это предложение",
-                    "booking_id": existing["id"],
-                },
+@router.post("/bookings", status_code=201, response_model=BookingResponse)
+async def create_booking(
+    body: CreateBookingBody,
+    service: Annotated[BookingService, Depends(get_booking_service)],
+) -> BookingResponse:
+    try:
+        booking = service.create(
+            BookingRequest(
+                offer_id=OfferId(body.offer_id),
+                buyer_id=BuyerId(body.buyer_id),
+                bundle_count=body.bundle_count,
             )
-
-    ends = datetime.fromisoformat(offer["pickup_ends_at"])
-    if (ends - datetime.now(UTC)).total_seconds() <= 900:
-        raise HTTPException(
-            409, {"message": "Приём броней закрыт: до конца выдачи меньше 15 минут"}
         )
-    if offer["remaining"] == 0:
-        raise HTTPException(409, {"message": "Наборы закончились", "available": 0})
-    if count > offer["remaining"]:
-        raise HTTPException(
-            409,
-            {
-                "message": f"Доступно наборов: {offer['remaining']}",
-                "available": offer["remaining"],
-            },
-        )
+    except errors.DomainError as error:
+        raise _http_error(error) from error
+    return BookingResponse.of(booking)
 
-    # --- код выдачи: уникален среди активных броней пекарни ---
-    while True:
-        code = "".join(secrets.choice(CODE_CHARS) for _ in range(6))
-        taken = False
-        for existing in _BOOKINGS.values():
-            if (
-                existing["bakery_id"] == offer["bakery_id"]
-                and existing["status"] == "created"
-                and existing["pickup_code"] == code
-            ):
-                taken = True
-        if not taken:
-            break
 
-    # --- сохранение ---
-    booking_id = str(uuid.uuid4())
-    offer["remaining"] -= count
-    _BOOKINGS[booking_id] = {
-        "id": booking_id,
-        "offer_id": offer_id,
-        "bakery_id": offer["bakery_id"],
-        "buyer_id": buyer_id,
-        "bundle_count": count,
-        "pickup_code": code,
-        "status": "created",
-        "pickup_starts_at": offer["pickup_starts_at"],
-        "pickup_ends_at": offer["pickup_ends_at"],
-        "created_at": datetime.now(UTC).isoformat(),
-    }
+def _moment(raw: str) -> datetime:
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        raise _invalid("pickup_window", _ISO_TIME) from None
 
-    # --- событие BookingCreated: до брокера (lab 6A) пишется в журнал ---
-    structlog.get_logger().info(
-        "booking_created",
-        booking_id=booking_id,
-        offer_id=offer_id,
-        bakery_id=offer["bakery_id"],
-        buyer_id=buyer_id,
-        bundle_count=count,
-        pickup_ends_at=offer["pickup_ends_at"],
+
+def _invalid(field: str, message: str) -> HTTPException:
+    return HTTPException(422, {"field": field, "message": message})
+
+
+def _http_error(error: errors.DomainError) -> HTTPException:
+    if type(error) in _INVALID_INPUT:
+        field, message = _INVALID_INPUT[type(error)]
+        return _invalid(field, message)
+    match error:
+        case errors.OfferNotFound():
+            return HTTPException(404, {"message": "Предложение не найдено"})
+        case errors.ActiveBookingExists(booking_id=booking_id):
+            return HTTPException(
+                409,
+                {"message": "У вас уже есть бронь на это предложение", "booking_id": booking_id},
+            )
+        case errors.BookingsClosed():
+            return HTTPException(
+                409, {"message": "Приём броней закрыт: до конца выдачи меньше 15 минут"}
+            )
+        case errors.NotEnoughBundles(available=0):
+            return HTTPException(409, {"message": "Наборы закончились", "available": 0})
+        case errors.NotEnoughBundles(available=available):
+            return HTTPException(
+                409, {"message": f"Доступно наборов: {available}", "available": available}
+            )
+    raise error  # a domain error without an HTTP mapping is a bug: let it surface as 500
+
+
+# Body fields that failed type validation → the field name and message clients already know
+_FIELD_OF: dict[str, str] = {"pickup_starts_at": "pickup_window", "pickup_ends_at": "pickup_window"}
+_TYPE_MESSAGES: dict[str, str] = {
+    "title": _FILLED,
+    "contents": _FILLED,
+    "offer_id": _FILLED,
+    "buyer_id": _FILLED,
+    "regular_price_kopecks": _INTEGER,
+    "reduced_price_kopecks": _INTEGER,
+    "bundle_count": _INTEGER,
+    "pickup_starts_at": _ISO_TIME,
+    "pickup_ends_at": _ISO_TIME,
+}
+_BOOKING_TYPE_MESSAGES = {**_TYPE_MESSAGES, "bundle_count": _BOOKING_COUNT}
+
+
+async def invalid_body(request: Request, error: Exception) -> Response:
+    """422 for a body field of the wrong type, in the shape of the domain errors."""
+    assert isinstance(error, RequestValidationError)
+    first: dict[str, Any] = error.errors()[0]
+    location = tuple(first["loc"])
+    messages = _BOOKING_TYPE_MESSAGES if request.url.path == "/bookings" else _TYPE_MESSAGES
+    if len(location) != 2 or location[0] != "body" or location[1] not in messages:
+        return await request_validation_exception_handler(request, error)
+    name = str(location[1])
+    return JSONResponse(
+        status_code=422,
+        content={"detail": {"field": _FIELD_OF.get(name, name), "message": messages[name]}},
     )
-
-    # --- ответ ---
-    return {k: v for k, v in _BOOKINGS[booking_id].items() if k != "created_at"}
