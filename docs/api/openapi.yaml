@@ -68,6 +68,25 @@ paths:
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/accounts/current:
+    get:
+      tags: [access]
+      operationId: getCurrentAccount
+      summary: Кто я — учётная запись и роль владельца маркера
+      description: |
+        Дополнение к перечню ЛР 2Г, найденное проверкой «на чужого клиента»: без него
+        клиент сотрудника не узнает идентификатор своей пекарни — маркер подписан,
+        но его содержимое не входит в контракт.
+      responses:
+        '200':
+          description: Учётная запись
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurrentAccount' }
+              examples:
+                staff: { $ref: '#/components/examples/StaffAccount' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   /v1/auth/tokens:
     post:
       tags: [access]
@@ -111,7 +130,9 @@ paths:
       security: []  # open on purpose: the access token has expired, that is why we are here
       description: |
         Обновляющий маркер одноразовый: после обмена прежний недействителен.
-        Повторное предъявление прежнего маркера — 401. У отключённой учётной записи
+        Повторное предъявление прежнего маркера — 401; на 401 этой операции клиент
+        просит войти заново (POST /v1/auth/tokens). Если ответ на обмен потерялся,
+        сессия потеряна тоже — нужен новый вход. У отключённой учётной записи
         обновляющие маркеры отозваны (NFR-02): через 15 минут после отключения
         сотрудник теряет доступ.
       requestBody:
@@ -313,8 +334,9 @@ paths:
       operationId: listBakeryOffers
       summary: Предложения пекарни за день
       description: |
-        Сотрудникам этой пекарни — администратору и продавцу. Без `date` — сегодня
-        по местному времени точки выдачи.
+        Сотрудникам этой пекарни — администратору и продавцу. Покупателю — 403;
+        сотруднику другой пекарни — 404, как для несуществующей. Без `date` — сегодня
+        по местному времени точки выдачи (часовой пояс — в `bakery.time_zone`).
       parameters:
         - $ref: '#/components/parameters/BakeryId'
         - $ref: '#/components/parameters/Date'
@@ -334,6 +356,7 @@ paths:
               examples:
                 day: { $ref: '#/components/examples/BakeryOffers' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
@@ -343,7 +366,7 @@ paths:
       operationId: createBooking
       summary: Забронировать наборы
       description: |
-        Только покупателю; сотруднику — 403. Покупатель определяется маркером доступа:
+        Только покупателю; сотруднику — 403. 404 — предложения нет. Покупатель определяется маркером доступа:
         поле buyer_id в теле не принимается (422), иначе любой вошедший бронировал бы
         от чужого имени.
 
@@ -381,21 +404,48 @@ paths:
         '409':
           description: |
             Бронь невозможна в текущем состоянии предложения. `type` различает случаи:
-            bundles-sold-out (AC-03.2), not-enough-bundles с полем available (AC-03.3),
-            bookings-closed (AC-03.5), active-booking-exists с полем booking_id (AC-03.6).
+            bundles-sold-out — остаток 0 (AC-03.2); not-enough-bundles — остаток меньше
+            запрошенного, поле available (AC-03.3); bookings-closed — до конца окна выдачи
+            меньше 15 минут, приём броней закрыт (AC-03.5); active-booking-exists — у вас
+            уже есть бронь «создана» на это предложение, поле booking_id (AC-03.6).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
-              example:
-                type: https://ostatki.example/problems/not-enough-bundles
-                title: Доступно наборов меньше, чем запрошено
-                status: 409
-                detail: 'Доступно наборов: 1'
-                available: 1
-                request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+              examples:
+                sold-out:
+                  value:
+                    type: https://ostatki.example/problems/bundles-sold-out
+                    title: Наборы закончились
+                    status: 409
+                    available: 0
+                    request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+                not-enough:
+                  value:
+                    type: https://ostatki.example/problems/not-enough-bundles
+                    title: Доступно наборов меньше, чем запрошено
+                    status: 409
+                    detail: 'Доступно наборов: 1'
+                    available: 1
+                    request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+                closed:
+                  value:
+                    type: https://ostatki.example/problems/bookings-closed
+                    title: Приём броней закрыт
+                    status: 409
+                    detail: До конца выдачи меньше 15 минут
+                    request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+                already-booked:
+                  value:
+                    type: https://ostatki.example/problems/active-booking-exists
+                    title: У вас уже есть бронь на это предложение
+                    status: 409
+                    booking_id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+                    request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '503':
-          description: Не удалось выдать код выдачи — повторите запрос
+          description: |
+            Не удалось выдать код выдачи — бронь не создана, повторите запрос. Повтор с тем же
+            Idempotency-Key безопасен
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -410,8 +460,9 @@ paths:
       operationId: listMyBookings
       summary: Мои брони — свежие сверху
       description: |
-        Только брони владельца маркера. Разбиение по курсору: список пополняется,
-        и смещение давало бы повторы. На последней странице next_cursor равен null.
+        Только брони владельца маркера; сотруднику — 403. Разбиение по курсору: список
+        пополняется, и смещение давало бы повторы. Курсор непрозрачен: передаётся как есть,
+        испорченный — 422. На последней странице next_cursor равен null.
       parameters:
         - name: limit
           in: query
@@ -438,7 +489,7 @@ paths:
       operationId: getBooking
       summary: Одна бронь
       description: |
-        Цель заголовка Location ответа 201. Покупатель видит только свою бронь;
+        Цель заголовка Location ответа 201. Сотруднику — 403. Покупатель видит только свою бронь;
         чужая — 404, как несуществующая: 403 подтвердил бы, что бронь есть (NFR-02).
       parameters:
         - $ref: '#/components/parameters/BookingId'
@@ -464,7 +515,7 @@ paths:
         отмены получает свой момент. Возможна до начала окна выдачи (AC-06.2);
         наборы возвращаются в продажу (AC-06.1). Повтор той же отмены — 200
         и та же отменённая бронь, наборы не возвращаются второй раз (AC-06.4).
-        Чужая бронь — 404 (AC-06.5).
+        Чужая бронь — 404 (AC-06.5). Сотруднику — 403.
       parameters:
         - $ref: '#/components/parameters/BookingId'
       responses:
@@ -488,7 +539,8 @@ paths:
         '409':
           description: |
             Отмена невозможна: окно выдачи началось — type cancellation-too-late и поле
-            not_collected_at (AC-06.2); бронь уже выдана или не забрана — booking-closed (AC-06.3)
+            not_collected_at (AC-06.2); бронь уже выдана, не забрана или отменена пекарней —
+            booking-closed и поле status (AC-06.3)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -506,7 +558,8 @@ paths:
       operationId: listBakeryBookings
       summary: Брони пекарни за день — список для сборки и выдачи
       description: |
-        Сотрудникам этой пекарни; чужая пекарня — 404 (AC-04.6). Без `date` — сегодня
+        Сотрудникам этой пекарни — администратору и продавцу; покупателю — 403;
+        сотруднику чужой пекарни — 404 (AC-04.6). Без `date` — сегодня
         по местному времени точки выдачи (AC-04.3). Состояние «не забрана» видно
         сразу в момент конца окна (AC-04.5, ADR-0005). to_collect — сумма наборов
         броней в состоянии «создана» (AC-04.1).
@@ -522,6 +575,7 @@ paths:
               examples:
                 day: { $ref: '#/components/examples/BakeryDay' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
@@ -531,10 +585,15 @@ paths:
       operationId: issueByCode
       summary: Выдать набор по коду
       description: |
-        Сотрудник пекарни вводит код, который назвал покупатель. Строчные буквы
-        считаются заглавными (AC-05.6). Поиск идёт только среди броней этой пекарни:
-        код чужой пекарни — 404 (AC-05.7). Выдача — новый ресурс «выдача», а не
-        изменение брони по идентификатору: продавец знает код, а не идентификатор.
+        Сотрудник пекарни — администратор или продавец — вводит код, который назвал
+        покупатель. Строчные буквы считаются заглавными, пробелы по краям отбрасываются
+        (AC-05.6). Поиск идёт только среди броней этой пекарни: код чужой пекарни — 404
+        (AC-05.7). Покупателю — 403. Выдача — новый ресурс «выдача», а не изменение брони
+        по идентификатору: продавец знает код, а не идентификатор. Своего адреса у выдачи
+        нет — она видна в брони (status issued, status_changed_at).
+
+        Не более 10 вводов кода в минуту на сотрудника: защита от подбора кода у прилавка
+        (NFR-03).
       parameters:
         - $ref: '#/components/parameters/BakeryId'
       requestBody:
@@ -555,6 +614,7 @@ paths:
                 issued_at: '2030-10-14T19:12:00+06:00'
                 issued_by: a0000000-0000-4000-8000-000000000012
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           description: Брони с этим кодом в пекарне нет (AC-05.2, AC-05.7), или пекарня чужая
           content:
@@ -567,8 +627,9 @@ paths:
                 request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
         '409':
           description: |
-            Выдача невозможна: already-issued с полем issued_at (AC-05.2, AC-05.5),
-            pickup-not-started с полем starts_at (AC-05.4), booking-not-collected (AC-05.3)
+            Выдача невозможна: already-issued — набор уже выдан, поле issued_at (AC-05.2,
+            AC-05.5); pickup-not-started — окно выдачи ещё не началось, поле starts_at (AC-05.4);
+            booking-not-collected — окно закончилось, бронь «не забрана» (AC-05.3)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -580,6 +641,7 @@ paths:
                 issued_at: '2030-10-14T19:12:00+06:00'
                 request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
 components:
   securitySchemes:
@@ -631,7 +693,10 @@ components:
       description: |
         Ключ повтора, который клиент порождает до первой отправки и повторяет при
         повторной отправке той же формы. Необязателен, но без него повтор после
-        потерянного ответа даст 409 или второе предложение. Действует сутки.
+        потерянного ответа даст 409 или второе предложение. Ключ свой у каждой учётной
+        записи и операции и действует сутки. Если повтор пришёл, пока первый запрос с тем
+        же ключом ещё выполняется, он дожидается первого и получает его результат.
+        Ключ не в формате UUID — 422.
       schema: { type: string, format: uuid }
       example: 7f3a9c12-4e55-4b1a-9c77-2e1f8d6b0a33
 
@@ -732,11 +797,30 @@ components:
 
     BakeryCard:
       type: object
-      required: [id, name, address]
+      required: [id, name, address, time_zone]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         address: { type: string, description: Адрес точки выдачи }
+        time_zone: { type: string, description: 'Часовой пояс точки выдачи, например Asia/Omsk' }
+
+    CurrentAccount:
+      type: object
+      required: [id, email, role, bakery]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        role:
+          type: string
+          enum: [buyer, admin, seller]
+          description: |
+            Роль во входе. Клиент, встретивший неизвестное значение, показывает только
+            операции без входа, а не падает
+        bakery:
+          oneOf:
+            - { $ref: '#/components/schemas/BakeryCard' }
+            - { type: 'null' }
+          description: Пекарня сотрудника; null у покупателя
 
     OfferList:
       type: object
@@ -842,7 +926,9 @@ components:
       type: object
       description: |
         RFC 9457, дополнен полем request_id. Поле type опознаётся программой и не
-        меняется; title и detail — для человека. Ошибки проверки (422) перечисляют
+        меняется; title и detail — для человека. Клиент, встретивший неизвестный type,
+        показывает title и действует по коду ответа. Тело, которое не разобрано как JSON,
+        тоже получает 422 — с полем body в errors. Ошибки проверки (422) перечисляют
         каждое поле с ошибкой в errors. Отдельные виды ошибок добавляют свои поля:
         available, booking_id, issued_at, starts_at, not_collected_at.
       required: [type, title, status, request_id]
@@ -872,6 +958,7 @@ components:
           id: b0000000-0000-4000-8000-000000000001
           name: Колосок
           address: Омск, ул. Ленина, 10
+          time_zone: Asia/Omsk
         title: Набор выпечки
         contents: 2 булочки с корицей, круассан, хлеб
         regular_price_kopecks: 36000
@@ -905,6 +992,7 @@ components:
                 id: b0000000-0000-4000-8000-000000000001
                 name: Колосок
                 address: Омск, ул. Ленина, 10
+                time_zone: Asia/Omsk
               title: Набор выпечки
               contents: 2 булочки с корицей, круассан, хлеб
               regular_price_kopecks: 36000
@@ -925,6 +1013,7 @@ components:
               id: b0000000-0000-4000-8000-000000000001
               name: Колосок
               address: Омск, ул. Ленина, 10
+              time_zone: Asia/Omsk
             title: Набор выпечки
             contents: 2 булочки с корицей, круассан, хлеб
             regular_price_kopecks: 36000
@@ -961,6 +1050,7 @@ components:
               id: b0000000-0000-4000-8000-000000000001
               name: Колосок
               address: Омск, ул. Ленина, 10
+              time_zone: Asia/Omsk
             title: Набор выпечки
             contents: 2 булочки с корицей, круассан, хлеб
             regular_price_kopecks: 36000
@@ -978,6 +1068,17 @@ components:
             status: created
             created_at: '2030-10-14T18:12:00+06:00'
             status_changed_at: null
+    StaffAccount:
+      summary: Продавец пекарни
+      value:
+        id: a0000000-0000-4000-8000-000000000012
+        email: seller@kolosok.example.com
+        role: seller
+        bakery:
+          id: b0000000-0000-4000-8000-000000000001
+          name: Колосок
+          address: Омск, ул. Ленина, 10
+          time_zone: Asia/Omsk
     CancelledBooking:
       summary: Отменённая покупателем бронь
       value:
@@ -994,7 +1095,14 @@ components:
 
   responses:
     Unauthorized:
-      description: Маркер отсутствует, просрочен, подделан или не того вида — нужно войти или обновить маркер
+      description: |
+        Маркер отсутствует, просрочен, подделан или не того вида. type token-expired —
+        маркер просрочен: обновить его (POST /v1/auth/tokens/refresh); type unauthorized —
+        войти заново. В заголовке WWW-Authenticate — Bearer.
+      headers:
+        WWW-Authenticate:
+          schema: { type: string }
+          example: Bearer
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
