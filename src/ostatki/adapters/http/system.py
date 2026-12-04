@@ -31,7 +31,7 @@ async def health() -> HealthResponse:
     external system: a liveness probe that fails because a dependency
     is down makes the runtime restart healthy processes, which does not
     bring the dependency back. Readiness, which does look at the
-    database, is a separate check (ЛР 7).
+    database, is a separate check (lab 7).
     """
     return HealthResponse()
 
