@@ -85,8 +85,10 @@ class OfferResponse(BaseModel):
 
 
 class CreateBookingBody(BaseModel):
-    offer_id: StrictStr = Field(min_length=1)
+    # Field order is the order of checks: with several bad fields the first one is named,
+    # as before the refactoring (buyer, then offer, then count).
     buyer_id: StrictStr = Field(min_length=1)  # until lab 4B: from the access token
+    offer_id: StrictStr = Field(min_length=1)
     bundle_count: StrictInt = Field(examples=[2])
 
 
