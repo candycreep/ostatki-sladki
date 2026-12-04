@@ -8,10 +8,10 @@ class InMemoryOfferRepository:
     def __init__(self) -> None:
         self._offers: dict[OfferId, Offer] = {}
 
-    def get(self, offer_id: OfferId) -> Offer | None:
+    async def get(self, offer_id: OfferId) -> Offer | None:
         return self._offers.get(offer_id)
 
-    def save(self, offer: Offer) -> None:
+    async def save(self, offer: Offer) -> None:
         self._offers[offer.id] = offer
 
 
@@ -19,10 +19,10 @@ class InMemoryBookingRepository:
     def __init__(self) -> None:
         self._bookings: dict[BookingId, Booking] = {}
 
-    def add(self, booking: Booking) -> None:
+    async def add(self, booking: Booking) -> None:
         self._bookings[booking.id] = booking
 
-    def find_active(self, buyer_id: BuyerId, offer_id: OfferId) -> Booking | None:
+    async def find_active(self, buyer_id: BuyerId, offer_id: OfferId) -> Booking | None:
         return next(
             (
                 booking
@@ -34,7 +34,7 @@ class InMemoryBookingRepository:
             None,
         )
 
-    def code_in_use(self, bakery_id: BakeryId, code: PickupCode) -> bool:
+    async def code_in_use(self, bakery_id: BakeryId, code: PickupCode) -> bool:
         return any(
             booking.bakery_id == bakery_id and booking.is_active and booking.pickup_code == code
             for booking in self._bookings.values()

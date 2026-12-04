@@ -33,15 +33,15 @@ def _service(now: datetime, offers: InMemoryOfferRepository | None = None) -> Of
     return OfferService(offers or InMemoryOfferRepository(), FixedClock(now), SequentialIds())
 
 
-def test_published_offer_is_stored_with_full_remaining() -> None:
+async def test_published_offer_is_stored_with_full_remaining() -> None:
     """AC-01.1 at 18:10."""
     offers = InMemoryOfferRepository()
 
-    offer = _service(START.replace(hour=18, minute=10), offers).publish(_request())
+    offer = await _service(START.replace(hour=18, minute=10), offers).publish(_request())
 
     assert offer.id == "id-1"
     assert offer.remaining == 6
-    assert offers.get(OfferId("id-1")) == offer
+    assert await offers.get(OfferId("id-1")) == offer
 
 
 @pytest.mark.parametrize(
@@ -49,25 +49,25 @@ def test_published_offer_is_stored_with_full_remaining() -> None:
     [(END - timedelta(seconds=1), True), (END, False), (END + timedelta(hours=1), False)],
     ids=["second-before-end", "at-end", "after-end"],
 )
-def test_window_that_has_ended_cannot_be_published(now: datetime, published: bool) -> None:
+async def test_window_that_has_ended_cannot_be_published(now: datetime, published: bool) -> None:
     """AC-01.5 at the boundary, impossible to test while the handler read the system clock."""
     if published:
-        assert _service(now).publish(_request()).remaining == 6
+        assert (await _service(now).publish(_request())).remaining == 6
     else:
         with pytest.raises(errors.PickupWindowEnded):
-            _service(now).publish(_request())
+            await _service(now).publish(_request())
 
 
-def test_rejected_offer_is_not_stored() -> None:
+async def test_rejected_offer_is_not_stored() -> None:
     offers = InMemoryOfferRepository()
 
     with pytest.raises(errors.ReducedPriceNotBelowRegular):
-        _service(START, offers).publish(_request(reduced_price_kopecks=36000))
+        await _service(START, offers).publish(_request(reduced_price_kopecks=36000))
 
-    assert offers.get(OfferId("id-1")) is None
+    assert await offers.get(OfferId("id-1")) is None
 
 
-def test_checks_keep_their_order_title_first() -> None:
+async def test_checks_keep_their_order_title_first() -> None:
     """Several broken fields: the first one named is the title, as before refactoring."""
     with pytest.raises(errors.BlankTitle):
-        _service(START).publish(_request(title=" ", bundle_count=0, reduced_price_kopecks=0))
+        await _service(START).publish(_request(title=" ", bundle_count=0, reduced_price_kopecks=0))

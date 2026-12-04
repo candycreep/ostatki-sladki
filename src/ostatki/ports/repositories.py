@@ -1,4 +1,9 @@
-"""What the scenarios need from storage: only the methods they call."""
+"""What the scenarios need from storage: only the methods they call.
+
+Methods are asynchronous: the PostgreSQL implementation (lab 4A) waits for
+the database without holding the event loop. The in-memory one keeps the
+same signatures.
+"""
 
 from typing import Protocol
 
@@ -7,18 +12,18 @@ from ostatki.domain.booking.model import Booking, Offer, PickupCode
 
 
 class OfferRepository(Protocol):
-    def get(self, offer_id: OfferId) -> Offer | None: ...
+    async def get(self, offer_id: OfferId) -> Offer | None: ...
 
-    def save(self, offer: Offer) -> None: ...
+    async def save(self, offer: Offer) -> None: ...
 
 
 class BookingRepository(Protocol):
-    def add(self, booking: Booking) -> None: ...
+    async def add(self, booking: Booking) -> None: ...
 
-    def find_active(self, buyer_id: BuyerId, offer_id: OfferId) -> Booking | None:
+    async def find_active(self, buyer_id: BuyerId, offer_id: OfferId) -> Booking | None:
         """The buyer's booking in state «created» on this offer, if any."""
         ...
 
-    def code_in_use(self, bakery_id: BakeryId, code: PickupCode) -> bool:
+    async def code_in_use(self, bakery_id: BakeryId, code: PickupCode) -> bool:
         """Whether an active booking of this bakery already holds the code."""
         ...

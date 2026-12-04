@@ -48,16 +48,16 @@ class BookingService:
         self._events = events
         self._rules = tuple(rules)
 
-    def create(self, request: BookingRequest) -> Booking:
+    async def create(self, request: BookingRequest) -> Booking:
         require_bundles_per_booking(request.bundle_count)
-        offer = self._offers.get(request.offer_id)
+        offer = await self._offers.get(request.offer_id)
         if offer is None:
             raise OfferNotFound(request.offer_id)
 
         now = self._clock.now()  # one moment for every rule of this scenario
         attempt = BookingAttempt(request.buyer_id, offer, request.bundle_count, now)
         for rule in self._rules:
-            rule.check(attempt)
+            await rule.check(attempt)
 
         reserved = offer.reserve(request.bundle_count)
         booking = Booking(
@@ -66,19 +66,19 @@ class BookingService:
             bakery_id=offer.bakery_id,
             buyer_id=request.buyer_id,
             bundle_count=request.bundle_count,
-            pickup_code=self._free_code(offer.bakery_id),
+            pickup_code=await self._free_code(offer.bakery_id),
             window=offer.window,
             created_at=now,
         )
-        self._offers.save(reserved)
-        self._bookings.add(booking)
-        self._events.booking_created(BookingCreated.of(booking))
+        await self._offers.save(reserved)
+        await self._bookings.add(booking)
+        await self._events.booking_created(BookingCreated.of(booking))
         return booking
 
-    def _free_code(self, bakery_id: BakeryId) -> PickupCode:
+    async def _free_code(self, bakery_id: BakeryId) -> PickupCode:
         """A code not held by any active booking of the bakery (NFR-03)."""
         for _ in range(MAX_CODE_DRAWS):
             code = self._codes.next_code()
-            if not self._bookings.code_in_use(bakery_id, code):
+            if not await self._bookings.code_in_use(bakery_id, code):
                 return code
         raise PickupCodesExhausted(f"{MAX_CODE_DRAWS} codes in a row are taken")

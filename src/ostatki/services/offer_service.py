@@ -36,7 +36,7 @@ class OfferService:
         self._clock = clock
         self._ids = ids
 
-    def publish(self, request: PublishOffer) -> Offer:
+    async def publish(self, request: PublishOffer) -> Offer:
         description = BundleDescription(request.title, request.contents)
         price = Price(request.regular_price_kopecks, request.reduced_price_kopecks)
         require_bundles_per_offer(request.bundle_count)
@@ -51,9 +51,9 @@ class OfferService:
             window=window,
             bundle_count=request.bundle_count,
         )
-        self._offers.save(offer)
+        await self._offers.save(offer)
         structlog.get_logger().info("offer_published", offer_id=offer.id, bakery_id=offer.bakery_id)
         return offer
 
-    def get(self, offer_id: OfferId) -> Offer | None:
-        return self._offers.get(offer_id)
+    async def get(self, offer_id: OfferId) -> Offer | None:
+        return await self._offers.get(offer_id)

@@ -53,6 +53,7 @@ warn_return_any = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --strict-markers"
+asyncio_mode = "auto"  # async tests need no marker
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]  # tests import shared helpers: from tests.doubles import ...
 

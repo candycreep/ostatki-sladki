@@ -48,7 +48,7 @@ class SpyBookingEvents:
     def __init__(self) -> None:
         self.created: list[BookingCreated] = []
 
-    def booking_created(self, event: BookingCreated) -> None:
+    async def booking_created(self, event: BookingCreated) -> None:
         self.created.append(event)
 
 
@@ -58,5 +58,5 @@ class RejectingRule:
     def __init__(self, error: Exception) -> None:
         self._error = error
 
-    def check(self, attempt: BookingAttempt) -> None:
+    async def check(self, attempt: BookingAttempt) -> None:
         raise self._error

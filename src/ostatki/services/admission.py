@@ -34,7 +34,7 @@ class BookingAttempt:
 
 
 class BookingRule(Protocol):
-    def check(self, attempt: BookingAttempt) -> None:
+    async def check(self, attempt: BookingAttempt) -> None:
         """Return to let the attempt pass, raise a BookingRejected to stop it."""
         ...
 
@@ -45,8 +45,8 @@ class OneActiveBookingPerOffer:
     def __init__(self, bookings: BookingRepository) -> None:
         self._bookings = bookings
 
-    def check(self, attempt: BookingAttempt) -> None:
-        existing = self._bookings.find_active(attempt.buyer_id, attempt.offer.id)
+    async def check(self, attempt: BookingAttempt) -> None:
+        existing = await self._bookings.find_active(attempt.buyer_id, attempt.offer.id)
         if existing is not None:
             raise ActiveBookingExists(existing.id)
 
@@ -54,7 +54,7 @@ class OneActiveBookingPerOffer:
 class AcceptingBookingsUntilCutoff:
     """AC-03.5: no new bookings 15 minutes before the end of the window."""
 
-    def check(self, attempt: BookingAttempt) -> None:
+    async def check(self, attempt: BookingAttempt) -> None:
         rules.require_accepting_bookings(attempt.offer, attempt.now)
 
 

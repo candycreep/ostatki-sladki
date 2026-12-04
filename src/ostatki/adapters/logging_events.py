@@ -12,7 +12,7 @@ from ostatki.domain.booking.model import BookingCreated
 
 
 class LoggingBookingEvents:
-    def booking_created(self, event: BookingCreated) -> None:
+    async def booking_created(self, event: BookingCreated) -> None:
         structlog.get_logger().info(
             "booking_created",
             booking_id=event.booking_id,
