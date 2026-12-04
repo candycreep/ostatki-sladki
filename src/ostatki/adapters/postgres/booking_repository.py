@@ -5,8 +5,6 @@ cancellation, and the pickup window of its offer — the domain keeps a copy of
 the window in the booking, the database keeps it once, in the offer.
 """
 
-from datetime import datetime
-from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import asyncpg
@@ -29,23 +27,34 @@ from ostatki.domain.booking.model import (
     PickupWindow,
 )
 
+# Expand-then-contract, release 0.8.1: the issue or cancellation of a booking is read
+# from the table of changes. A booking changes once (И-7), so one LEFT JOIN brings the
+# whole aggregate in the same query — no second query per booking
 _SELECT_BOOKING = """
     SELECT b.id, b.offer_id, b.bakery_id, b.buyer_id, b.bundle_count, b.pickup_code,
-           b.status, b.created_at, b.issued_at, b.issued_by,
-           b.cancelled_at, b.cancelled_by, b.cancel_reason,
+           b.status, b.created_at,
+           c.to_status, c.changed_by, c.reason, c.changed_at,
            o.window_starts_at, o.window_ends_at, p.time_zone
       FROM bookings b
       JOIN offers o ON o.id = b.offer_id
       JOIN pickup_points p ON p.id = o.pickup_point_id
+      LEFT JOIN booking_status_changes c ON c.booking_id = b.id
 """
 
-# Read to be changed: the row stays locked until the transaction ends, so two
-# changes of one booking (AC-05.5, AC-06.4) go one after another
-_GET_FOR_CHANGE = (
+# Read to be changed, in two statements. First the row is locked until the transaction
+# ends, so two changes of one booking (AC-05.5, AC-06.4) go one after another. Then the
+# aggregate is read by a new statement. One statement would not do: when the lock is
+# released, PostgreSQL re-reads the locked row but keeps the joined rows of its first
+# snapshot — the second request would see «issued» without the issue that the first
+# one wrote to booking_status_changes. Found by the concurrency tests in release 0.8.1.
+_LOCK_BY_ID = """
+    SELECT id FROM bookings WHERE id = $1 FOR UPDATE
+"""
+
+_BY_ID = (
     _SELECT_BOOKING
     + """
      WHERE b.id = $1
-       FOR UPDATE OF b
 """
 )
 
@@ -56,16 +65,15 @@ _FIND_ACTIVE = (
 """
 )
 
-# The created booking first; failing that, the latest issued one (AC-05.2)
-_FIND_BY_CODE = (
-    _SELECT_BOOKING
-    + """
-     WHERE b.bakery_id = $1 AND b.pickup_code = $2 AND b.status IN ('created', 'issued')
-     ORDER BY b.status = 'created' DESC, b.created_at DESC
+# The created booking first; failing that, the latest issued one (AC-05.2). Locked,
+# then read by _BY_ID, for the reason above
+_LOCK_BY_CODE = """
+    SELECT id FROM bookings
+     WHERE bakery_id = $1 AND pickup_code = $2 AND status IN ('created', 'issued')
+     ORDER BY status = 'created' DESC, created_at DESC
      LIMIT 1
-       FOR UPDATE OF b
+       FOR UPDATE
 """
-)
 
 _CODE_IN_USE = """
     SELECT EXISTS (
@@ -89,8 +97,8 @@ _CHANGE_STATE = """
      WHERE id = $1 AND status = 'created'
 """
 
-# Expand-then-contract, release 0.8.0: every change is also written to the table
-# of changes (migration 0004); reads still go to the columns of the booking
+# Expand-then-contract: every change is written to the table of changes (migration
+# 0004) and, until migration 0005 removes them, to the columns of the booking
 _RECORD_CHANGE = """
     INSERT INTO booking_status_changes
            (id, booking_id, from_status, to_status, changed_by, reason, changed_at)
@@ -156,14 +164,19 @@ class PostgresBookingRepository:
         key = as_uuid(booking_id)
         if key is None:
             return None
-        row = await self._connection.fetchrow(_GET_FOR_CHANGE, key)
-        return _to_booking(row) if row else None
+        return await self._lock_and_read(_LOCK_BY_ID, key)
 
     async def find_by_code(self, bakery_id: BakeryId, code: PickupCode) -> Booking | None:
         bakery = as_uuid(bakery_id)
         if bakery is None:
             return None
-        row = await self._connection.fetchrow(_FIND_BY_CODE, bakery, str(code))
+        return await self._lock_and_read(_LOCK_BY_CODE, bakery, str(code))
+
+    async def _lock_and_read(self, lock: str, *args: object) -> Booking | None:
+        locked = await self._connection.fetchval(lock, *args)
+        if locked is None:
+            return None
+        row = await self._connection.fetchrow(_BY_ID, locked)
         return _to_booking(row) if row else None
 
     async def save(self, booking: Booking) -> None:
@@ -209,23 +222,24 @@ def _to_booking(row: asyncpg.Record) -> Booking:
         ),
         created_at=row["created_at"].astimezone(zone),
         status=BookingStatus(row["status"]),
-        issued=_issue(row["issued_at"], row["issued_by"], zone),
+        issued=_issue(row, zone),
         cancellation=_cancellation(row, zone),
     )
 
 
-def _issue(at: datetime | None, by: UUID | None, zone: ZoneInfo) -> Issue | None:
-    if at is None:
+def _issue(row: asyncpg.Record, zone: ZoneInfo) -> Issue | None:
+    if row["to_status"] != "issued":
         return None
+    by = row["changed_by"]
     # The staff account may be gone (ON DELETE SET NULL): the fact stays, the author not
-    return Issue(at=at.astimezone(zone), by=StaffId(str(by)) if by else None)
+    return Issue(at=row["changed_at"].astimezone(zone), by=StaffId(str(by)) if by else None)
 
 
 def _cancellation(row: asyncpg.Record, zone: ZoneInfo) -> Cancellation | None:
-    if row["cancelled_at"] is None:
+    if row["to_status"] not in ("cancelled_by_buyer", "cancelled_by_bakery"):
         return None
     by: BuyerId | StaffId | None = None
-    if row["cancelled_by"] is not None:
-        account = str(row["cancelled_by"])
-        by = StaffId(account) if row["status"] == "cancelled_by_bakery" else BuyerId(account)
-    return Cancellation(at=row["cancelled_at"].astimezone(zone), by=by, reason=row["cancel_reason"])
+    if row["changed_by"] is not None:
+        account = str(row["changed_by"])
+        by = StaffId(account) if row["to_status"] == "cancelled_by_bakery" else BuyerId(account)
+    return Cancellation(at=row["changed_at"].astimezone(zone), by=by, reason=row["reason"])

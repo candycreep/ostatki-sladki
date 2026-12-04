@@ -1,6 +1,6 @@
 [project]
 name = "ostatki"
-version = "0.8.0"
+version = "0.8.1"
 description = "Остатки сладки: остатки дня пекарен со скидкой, бронь и выдача по коду"
 readme = "README.md"
 authors = [

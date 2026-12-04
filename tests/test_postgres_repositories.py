@@ -370,3 +370,23 @@ async def test_change_of_state_is_written_to_the_booking_and_to_the_changes(
         SELLER,
     )
     assert new["changed_at"] == old["issued_at"]
+
+
+async def test_issue_and_cancellation_are_read_from_the_changes(connection: Connection) -> None:
+    """Release 0.8.1: the old columns no longer matter for reading — 0005 may drop them."""
+    repository = PostgresBookingRepository(connection)
+    issued = _booking(await _stored_offer(connection))
+    await repository.add(issued)
+    await repository.save(issued.issue(by=SELLER, at=START.replace(minute=12)))
+    cancelled = _booking(await _stored_offer(connection), buyer=OTHER_BUYER, code="B8M4RS")
+    await repository.add(cancelled)
+    await repository.save(cancelled.cancel(at=START.replace(hour=18)))
+    await connection.execute("UPDATE bookings SET issued_by = NULL, cancelled_by = NULL")
+
+    read_issued = await repository.get(issued.id)
+    read_cancelled = await repository.get(cancelled.id)
+
+    assert read_issued is not None and read_issued.issued is not None
+    assert read_issued.issued.by == SELLER
+    assert read_cancelled is not None and read_cancelled.cancellation is not None
+    assert read_cancelled.cancellation.by == OTHER_BUYER
