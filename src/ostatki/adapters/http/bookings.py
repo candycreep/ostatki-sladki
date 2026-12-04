@@ -226,11 +226,12 @@ async def invalid_body(request: Request, error: Exception) -> Response:
     """422 for a body field of the wrong type, in the shape of the domain errors."""
     assert isinstance(error, RequestValidationError)
     first: dict[str, Any] = error.errors()[0]
-    location = tuple(first["loc"])
     messages = _BOOKING_TYPE_MESSAGES if request.url.path == "/bookings" else _TYPE_MESSAGES
-    if len(location) != 2 or location[0] != "body" or location[1] not in messages:
-        return await request_validation_exception_handler(request, error)
-    name = str(location[1])
+    match tuple(first["loc"]):
+        case ("body", str(name)) if name in messages:
+            pass
+        case _:  # the body is not an object, or a path parameter: the framework's answer
+            return await request_validation_exception_handler(request, error)
     return JSONResponse(
         status_code=422,
         content={"detail": {"field": _FIELD_OF.get(name, name), "message": messages[name]}},
