@@ -92,13 +92,12 @@ _INSERT_BOOKING = """
 # so a change that slipped past the lock does not overwrite a final state
 _CHANGE_STATE = """
     UPDATE bookings
-       SET status = $2, issued_at = $3, issued_by = $4,
-           cancelled_at = $5, cancelled_by = $6, cancel_reason = $7
+       SET status = $2, issued_at = $3, cancelled_at = $4
      WHERE id = $1 AND status = 'created'
 """
 
-# Expand-then-contract: every change is written to the table of changes (migration
-# 0004) and, until migration 0005 removes them, to the columns of the booking
+# Who and why live only in the table of changes (expand-then-contract, migrations
+# 0004 and 0005); the booking keeps its state and the moment
 _RECORD_CHANGE = """
     INSERT INTO booking_status_changes
            (id, booking_id, from_status, to_status, changed_by, reason, changed_at)
@@ -186,10 +185,7 @@ class PostgresBookingRepository:
             as_uuid(booking.id),
             booking.status.value,
             issued.at if issued else None,
-            as_uuid(issued.by) if issued else None,
             cancellation.at if cancellation else None,
-            as_uuid(cancellation.by) if cancellation else None,
-            cancellation.reason if cancellation else None,
         )
         if status == "UPDATE 0":
             current = await self._connection.fetchval(_STATUS, as_uuid(booking.id))

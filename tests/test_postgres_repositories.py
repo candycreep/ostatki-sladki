@@ -342,10 +342,10 @@ async def test_pickup_code_shape_is_checked_by_the_database(
     assert outcome is accepted
 
 
-# --- expand-then-contract, release 0.8.0: a change goes to both places ---------------------
+# --- expand-then-contract, release 0.8.2: who and why live in the changes only -------------
 
 
-async def test_change_of_state_is_written_to_the_booking_and_to_the_changes(
+async def test_change_of_state_keeps_the_moment_in_the_booking_and_the_author_in_the_changes(
     connection: Connection,
 ) -> None:
     repository = PostgresBookingRepository(connection)
@@ -355,7 +355,7 @@ async def test_change_of_state_is_written_to_the_booking_and_to_the_changes(
     await repository.save(booking.issue(by=SELLER, at=START.replace(minute=12)))
 
     old = await connection.fetchrow(
-        "SELECT status, issued_by, issued_at FROM bookings WHERE id = $1", uuid.UUID(booking.id)
+        "SELECT status, issued_at FROM bookings WHERE id = $1", uuid.UUID(booking.id)
     )
     new = await connection.fetchrow(
         "SELECT from_status, to_status, changed_by, changed_at FROM booking_status_changes"
@@ -363,7 +363,7 @@ async def test_change_of_state_is_written_to_the_booking_and_to_the_changes(
         uuid.UUID(booking.id),
     )
     assert old is not None and new is not None
-    assert (old["status"], str(old["issued_by"])) == ("issued", SELLER)
+    assert old["status"] == "issued"
     assert (new["from_status"], new["to_status"], str(new["changed_by"])) == (
         "created",
         "issued",
@@ -373,7 +373,7 @@ async def test_change_of_state_is_written_to_the_booking_and_to_the_changes(
 
 
 async def test_issue_and_cancellation_are_read_from_the_changes(connection: Connection) -> None:
-    """Release 0.8.1: the old columns no longer matter for reading — 0005 may drop them."""
+    """Since release 0.8.1 the author of a change is read from booking_status_changes."""
     repository = PostgresBookingRepository(connection)
     issued = _booking(await _stored_offer(connection))
     await repository.add(issued)
@@ -381,7 +381,6 @@ async def test_issue_and_cancellation_are_read_from_the_changes(connection: Conn
     cancelled = _booking(await _stored_offer(connection), buyer=OTHER_BUYER, code="B8M4RS")
     await repository.add(cancelled)
     await repository.save(cancelled.cancel(at=START.replace(hour=18)))
-    await connection.execute("UPDATE bookings SET issued_by = NULL, cancelled_by = NULL")
 
     read_issued = await repository.get(issued.id)
     read_cancelled = await repository.get(cancelled.id)
