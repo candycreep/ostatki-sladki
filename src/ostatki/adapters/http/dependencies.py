@@ -13,6 +13,7 @@ from fastapi import Request
 from ostatki.adapters.in_memory import InMemoryBookingRepository, InMemoryOfferRepository
 from ostatki.adapters.logging_events import LoggingBookingEvents
 from ostatki.adapters.system import SecretPickupCodes, SystemClock, UuidGenerator
+from ostatki.services.admission import default_booking_rules
 from ostatki.services.booking_service import BookingService
 from ostatki.services.offer_service import OfferService
 
@@ -39,4 +40,5 @@ def get_booking_service(request: Request) -> BookingService:
         ids=UuidGenerator(),
         codes=SecretPickupCodes(),
         events=LoggingBookingEvents(),
+        rules=default_booking_rules(storage.bookings),
     )

@@ -1,9 +1,9 @@
 """The create-booking scenario (FR-03). Knows nothing about HTTP or SQL."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from ostatki.domain.booking import rules
-from ostatki.domain.booking.errors import ActiveBookingExists, OfferNotFound
+from ostatki.domain.booking.errors import OfferNotFound
 from ostatki.domain.booking.ids import BakeryId, BookingId, BuyerId, OfferId
 from ostatki.domain.booking.model import (
     Booking,
@@ -15,6 +15,7 @@ from ostatki.ports.clock import Clock, IdGenerator
 from ostatki.ports.events import BookingEvents
 from ostatki.ports.pickup_codes import PickupCodeGenerator
 from ostatki.ports.repositories import BookingRepository, OfferRepository
+from ostatki.services.admission import BookingAttempt, BookingRule
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +34,7 @@ class BookingService:
         ids: IdGenerator,
         codes: PickupCodeGenerator,
         events: BookingEvents,
+        rules: Sequence[BookingRule],
     ) -> None:
         self._offers = offers
         self._bookings = bookings
@@ -40,6 +42,7 @@ class BookingService:
         self._ids = ids
         self._codes = codes
         self._events = events
+        self._rules = tuple(rules)
 
     def create(self, request: BookingRequest) -> Booking:
         require_bundles_per_booking(request.bundle_count)
@@ -48,10 +51,9 @@ class BookingService:
             raise OfferNotFound(request.offer_id)
 
         now = self._clock.now()  # one moment for every rule of this scenario
-        existing = self._bookings.find_active(request.buyer_id, offer.id)
-        if existing is not None:
-            raise ActiveBookingExists(existing.id)
-        rules.require_accepting_bookings(offer, now)
+        attempt = BookingAttempt(request.buyer_id, offer, request.bundle_count, now)
+        for rule in self._rules:
+            rule.check(attempt)
 
         reserved = offer.reserve(request.bundle_count)
         booking = Booking(
