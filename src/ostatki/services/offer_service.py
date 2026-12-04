@@ -6,6 +6,7 @@ from datetime import datetime
 import structlog
 
 from ostatki.domain.booking import rules
+from ostatki.domain.booking.errors import UnknownBakery
 from ostatki.domain.booking.ids import BakeryId, OfferId
 from ostatki.domain.booking.model import (
     BundleDescription,
@@ -15,6 +16,7 @@ from ostatki.domain.booking.model import (
     require_bundles_per_offer,
 )
 from ostatki.ports.clock import Clock, IdGenerator
+from ostatki.ports.pickup_points import PickupPoints
 from ostatki.ports.repositories import OfferRepository
 
 
@@ -31,8 +33,11 @@ class PublishOffer:
 
 
 class OfferService:
-    def __init__(self, offers: OfferRepository, clock: Clock, ids: IdGenerator) -> None:
+    def __init__(
+        self, offers: OfferRepository, points: PickupPoints, clock: Clock, ids: IdGenerator
+    ) -> None:
         self._offers = offers
+        self._points = points
         self._clock = clock
         self._ids = ids
 
@@ -40,7 +45,12 @@ class OfferService:
         description = BundleDescription(request.title, request.contents)
         price = Price(request.regular_price_kopecks, request.reduced_price_kopecks)
         require_bundles_per_offer(request.bundle_count)
-        window = PickupWindow(request.pickup_starts_at, request.pickup_ends_at)
+        zone = await self._points.time_zone_of(request.bakery_id)
+        if zone is None:  # unknown bakery, or no located pickup point (И-13)
+            raise UnknownBakery(request.bakery_id)
+        # AC-01.4: «the same day» is the local day of the pickup point, whatever
+        # offset the client sent the moments in
+        window = PickupWindow.at_point(request.pickup_starts_at, request.pickup_ends_at, zone)
         rules.require_window_not_ended(window, self._clock.now())
 
         offer = Offer.publish(

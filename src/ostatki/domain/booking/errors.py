@@ -1,6 +1,8 @@
 """Domain errors. They name the broken rule and carry no HTTP status codes."""
 
-from ostatki.domain.booking.ids import BookingId, OfferId
+from datetime import datetime
+
+from ostatki.domain.booking.ids import BakeryId, BookingId, OfferId
 
 
 class DomainError(Exception):
@@ -58,6 +60,14 @@ class PickupWindowEnded(InvalidPickupWindow):
     """The window ends at or before the moment of publication."""
 
 
+class UnknownBakery(InvalidOffer):
+    """No such bakery, or it has no pickup point and cannot publish (И-13)."""
+
+    def __init__(self, bakery_id: BakeryId) -> None:
+        super().__init__(f"bakery {bakery_id} cannot publish offers")
+        self.bakery_id = bakery_id
+
+
 # --- booking (FR-03) ---------------------------------------------------------------
 
 
@@ -103,3 +113,62 @@ class NotEnoughBundles(BookingRejected):
 
 class PickupCodesExhausted(BookingRejected):
     """No free pickup code after several draws: the code source is broken."""
+
+
+class UnknownBuyer(BookingRejected):
+    """The buyer has no account. Until sign-in (lab 4B) the buyer comes in the request."""
+
+
+# --- an existing booking: issue (FR-05), cancellation (FR-06) ----------------------
+
+
+class BookingNotFound(DomainError):
+    """No such booking — or it is someone else's: the answer is the same (NFR-02)."""
+
+
+class BookingClosed(DomainError):
+    """The booking is in a final state: issued, not collected or cancelled (AC-06.3)."""
+
+    def __init__(self, status: str) -> None:
+        super().__init__(f"booking is {status}")
+        self.status = status
+
+
+class InvalidPickupCode(DomainError):
+    """The entered code is not 6 characters of the allowed alphabet (AC-05.6)."""
+
+
+class IssueRejected(DomainError):
+    """The bundles of this booking cannot be handed over now."""
+
+
+class AlreadyIssued(IssueRejected):
+    """The booking was issued already (AC-05.2, AC-05.5)."""
+
+    def __init__(self, issued_at: datetime) -> None:
+        super().__init__(f"issued at {issued_at.isoformat()}")
+        self.issued_at = issued_at
+
+
+class PickupNotStarted(IssueRejected):
+    """The pickup window has not started yet (AC-05.4)."""
+
+    def __init__(self, starts_at: datetime) -> None:
+        super().__init__(f"pickup starts at {starts_at.isoformat()}")
+        self.starts_at = starts_at
+
+
+class BookingNotCollected(IssueRejected):
+    """The window is over: the booking is «not collected» (AC-05.3, FR-07)."""
+
+
+class CancellationRejected(DomainError):
+    """The buyer cannot cancel this booking."""
+
+
+class CancellationTooLate(CancellationRejected):
+    """The pickup window has started (AC-06.2)."""
+
+    def __init__(self, ends_at: datetime) -> None:
+        super().__init__(f"the window has started; not collected from {ends_at.isoformat()}")
+        self.ends_at = ends_at

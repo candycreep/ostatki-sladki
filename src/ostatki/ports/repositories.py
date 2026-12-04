@@ -7,7 +7,7 @@ same signatures.
 
 from typing import Protocol
 
-from ostatki.domain.booking.ids import BakeryId, BuyerId, OfferId
+from ostatki.domain.booking.ids import BakeryId, BookingId, BuyerId, OfferId
 from ostatki.domain.booking.model import Booking, Offer, PickupCode
 
 
@@ -26,4 +26,18 @@ class BookingRepository(Protocol):
 
     async def code_in_use(self, bakery_id: BakeryId, code: PickupCode) -> bool:
         """Whether an active booking of this bakery already holds the code."""
+        ...
+
+    async def get(self, booking_id: BookingId) -> Booking | None:
+        """A booking about to change. The PostgreSQL implementation locks it until
+        the end of the transaction: two changes of one booking go one after another."""
+        ...
+
+    async def find_by_code(self, bakery_id: BakeryId, code: PickupCode) -> Booking | None:
+        """The created booking of the bakery with this code; failing that, the latest
+        issued one — to say «already issued at 19:12» (AC-05.2). Locked like get."""
+        ...
+
+    async def save(self, booking: Booking) -> None:
+        """Store the new state of an existing booking."""
         ...

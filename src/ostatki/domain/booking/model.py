@@ -6,15 +6,21 @@ when an object is built: an object that breaks one cannot exist.
 
 import string
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 from enum import StrEnum
 
 from ostatki.domain.booking.errors import (
+    AlreadyIssued,
     BlankContents,
     BlankTitle,
+    BookingClosed,
+    BookingNotCollected,
+    CancellationTooLate,
+    InvalidPickupCode,
     NonPositivePrice,
     NotEnoughBundles,
     OfferBundleCountOutOfRange,
+    PickupNotStarted,
     PickupWindowLengthOutOfRange,
     PickupWindowSpansTwoDays,
     PickupWindowWithoutTimeZone,
@@ -22,7 +28,7 @@ from ostatki.domain.booking.errors import (
     TooFewBundles,
     TooManyBundles,
 )
-from ostatki.domain.booking.ids import BakeryId, BookingId, BuyerId, OfferId
+from ostatki.domain.booking.ids import BakeryId, BookingId, BuyerId, OfferId, StaffId
 
 MIN_PICKUP_WINDOW = timedelta(minutes=15)
 MAX_PICKUP_WINDOW = timedelta(hours=4)
@@ -43,12 +49,18 @@ class OfferStatus(StrEnum):
 
 
 class BookingStatus(StrEnum):
-    """Stored states. «not_collected» is not stored: it is read from the window (ADR-0005)."""
+    """States of a booking. Four are stored; «not_collected» is only read (ADR-0005)."""
 
     CREATED = "created"
     ISSUED = "issued"
     CANCELLED_BY_BUYER = "cancelled_by_buyer"
     CANCELLED_BY_BAKERY = "cancelled_by_bakery"
+    # FR-07: a created booking whose window is over. Comes by time, not by a command,
+    # so it is never stored: Booking.status_at reads it from the window
+    NOT_COLLECTED = "not_collected"
+
+
+_CANCELLED = frozenset({BookingStatus.CANCELLED_BY_BUYER, BookingStatus.CANCELLED_BY_BAKERY})
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +81,17 @@ class PickupWindow:
             raise PickupWindowLengthOutOfRange(f"window lasts {self.duration}")
         if self.ends_at.astimezone(self.starts_at.tzinfo).date() != self.starts_at.date():
             raise PickupWindowSpansTwoDays("window crosses local midnight")
+
+    @classmethod
+    def at_point(cls, starts_at: datetime, ends_at: datetime, zone: tzinfo) -> "PickupWindow":
+        """The window in the time zone of the pickup point (AC-01.4: its local day).
+
+        Moments without a zone are rejected, not guessed: converting a naive
+        moment would silently read it as the server's local time.
+        """
+        if starts_at.tzinfo is None or ends_at.tzinfo is None:
+            raise PickupWindowWithoutTimeZone("start and end need a time zone")
+        return cls(starts_at.astimezone(zone), ends_at.astimezone(zone))
 
     @property
     def duration(self) -> timedelta:
@@ -131,6 +154,16 @@ class PickupCode:
     def __str__(self) -> str:
         return self.value
 
+    @classmethod
+    def from_input(cls, raw: str) -> "PickupCode":
+        """A code typed by the seller: lower case means upper case (AC-05.6)."""
+        try:
+            return cls(raw.strip().upper())
+        except ValueError:
+            raise InvalidPickupCode(
+                f"{len(raw)} characters, or characters out of the alphabet"
+            ) from None
+
 
 @dataclass(frozen=True, slots=True)
 class Offer:
@@ -181,6 +214,10 @@ class Offer:
             raise NotEnoughBundles(available=self.remaining)
         return replace(self, remaining=self.remaining - count)
 
+    def release(self, count: int) -> "Offer":
+        """Invariant И-4, the way back: a cancelled booking returns exactly its bundles."""
+        return replace(self, remaining=self.remaining + count)  # И-1 is checked on creation
+
 
 def require_bundles_per_offer(count: int) -> None:
     """An offer holds from 1 to 50 bundles."""
@@ -197,6 +234,23 @@ def require_bundles_per_booking(count: int) -> None:
 
 
 @dataclass(frozen=True, slots=True)
+class Issue:
+    """Part of a booking: when the bundles were handed over and who did it (И-11)."""
+
+    at: datetime
+    by: StaffId | None  # None: the staff account was deleted later, the fact stays
+
+
+@dataclass(frozen=True, slots=True)
+class Cancellation:
+    """Part of a booking: when it was cancelled, by whom, and why — the bakery says why."""
+
+    at: datetime
+    by: BuyerId | StaffId | None  # None: the account was deleted later
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Booking:
     """Aggregate root: bundles of one offer held for a buyer, with a pickup code."""
 
@@ -209,14 +263,61 @@ class Booking:
     window: PickupWindow  # copy of the offer's window: rules run without loading the offer
     created_at: datetime
     status: BookingStatus = BookingStatus.CREATED
+    issued: Issue | None = None
+    cancellation: Cancellation | None = None
 
     def __post_init__(self) -> None:
         require_bundles_per_booking(self.bundle_count)
+        if self.status is BookingStatus.NOT_COLLECTED:
+            raise ValueError("«not collected» is read from the window, never stored")
+        # И-11: an issued booking knows its issue, a cancelled one its cancellation
+        if (self.status is BookingStatus.ISSUED) != (self.issued is not None):
+            raise ValueError("an issued booking, and only it, has an issue")
+        if (self.status in _CANCELLED) != (self.cancellation is not None):
+            raise ValueError("a cancelled booking, and only it, has a cancellation")
+        if self.status is BookingStatus.CANCELLED_BY_BAKERY and not (
+            self.cancellation and self.cancellation.reason
+        ):
+            raise ValueError("the bakery names a reason when it cancels (FR-14)")
 
     @property
     def is_active(self) -> bool:
         """Holds bundles and its pickup code is in use."""
         return self.status is BookingStatus.CREATED
+
+    def status_at(self, moment: datetime) -> BookingStatus:
+        """FR-07, И-10: at the end of the window a created booking is «not collected»."""
+        if self.status is BookingStatus.CREATED and self.window.has_ended_at(moment):
+            return BookingStatus.NOT_COLLECTED
+        return self.status
+
+    def issue(self, *, by: StaffId, at: datetime) -> "Booking":
+        """FR-05, И-7, И-8: hand the bundles over within the window, once."""
+        match self.status_at(at):
+            case BookingStatus.ISSUED:
+                assert self.issued is not None
+                raise AlreadyIssued(self.issued.at)
+            case BookingStatus.NOT_COLLECTED:
+                raise BookingNotCollected(f"window ended at {self.window.ends_at.isoformat()}")
+            case BookingStatus.CREATED if at < self.window.starts_at:
+                raise PickupNotStarted(self.window.starts_at)
+            case BookingStatus.CREATED:
+                return replace(self, status=BookingStatus.ISSUED, issued=Issue(at=at, by=by))
+            case status:
+                raise BookingClosed(status)
+
+    def cancel(self, *, at: datetime) -> "Booking":
+        """FR-06, И-7, И-9: the buyer cancels a created booking before the window starts."""
+        status = self.status_at(at)
+        if status is not BookingStatus.CREATED:
+            raise BookingClosed(status)
+        if at >= self.window.starts_at:
+            raise CancellationTooLate(self.window.ends_at)
+        return replace(
+            self,
+            status=BookingStatus.CANCELLED_BY_BUYER,
+            cancellation=Cancellation(at=at, by=self.buyer_id),
+        )
 
 
 @dataclass(frozen=True, slots=True)

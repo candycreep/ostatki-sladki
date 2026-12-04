@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from ostatki.app import create_app
 from ostatki.config import Settings
+from tests.doubles import memory_storage
 
 TEST_DATABASE_URL = "postgresql://test:test@localhost:5432/test"
 
@@ -43,6 +44,7 @@ def settings() -> Settings:
 
 @pytest.fixture
 def client(settings: Settings) -> Iterator[TestClient]:
-    """Test client calling the application in-process, without a network server."""
-    with TestClient(create_app(settings=settings)) as test_client:
+    """Test client calling the application in-process, without a network server
+    and without a database: the storage is in memory."""
+    with TestClient(create_app(settings=settings, storage=memory_storage())) as test_client:
         yield test_client

@@ -67,6 +67,8 @@ _INVALID_INPUT: dict[type[errors.DomainError], tuple[str, str]] = {
         "bundle_count",
         f"Не больше {MAX_BUNDLES_PER_BOOKING} наборов в одной брони",
     ),
+    # Until sign-in (lab 4B, debt Д-4) the buyer comes in the body and may be unknown
+    errors.UnknownBuyer: ("buyer_id", "Покупатель не найден"),
 }
 
 
@@ -218,6 +220,8 @@ def _http_error(error: errors.DomainError) -> HTTPException:
     match error:
         case errors.OfferNotFound():
             return HTTPException(404, {"message": "Предложение не найдено"})
+        case errors.UnknownBakery():
+            return HTTPException(404, {"message": "Пекарня не найдена"})
         case errors.ActiveBookingExists(booking_id=booking_id):
             return HTTPException(
                 409,
