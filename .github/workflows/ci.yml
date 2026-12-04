@@ -123,7 +123,7 @@ jobs:
         run: uv run ruff check .
 
       - name: Type check
-        run: uv run mypy src/ tests/
+        run: uv run mypy src/ tests/ scripts/
 
       - name: Tests (NFR-07 — no longer than 60 s, coverage at least 70 %)
         run: |

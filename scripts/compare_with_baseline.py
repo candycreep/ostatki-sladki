@@ -111,7 +111,13 @@ def _strip(body: Any) -> Any:
 
 def main() -> int:
     current = create_app(
-        Settings(environment="test", log_level="error", database_url="postgresql://t:t@localhost/t")
+        Settings.model_validate(
+            {
+                "environment": "test",
+                "log_level": "error",
+                "database_url": "postgresql://t:t@localhost/t",
+            }
+        )
     )
     cases = differences = 0
 
@@ -135,11 +141,12 @@ def main() -> int:
                 new.post("/bakeries/k/offers", json=body),
             )
 
-        for body in ([], "x"):
+        not_objects: list[Any] = [[], "x"]
+        for shape in not_objects:
             compare(
-                f"publish {body!r}",
-                old.post("/bakeries/k/offers", json=body),
-                new.post("/bakeries/k/offers", json=body),
+                f"publish {shape!r}",
+                old.post("/bakeries/k/offers", json=shape),
+                new.post("/bakeries/k/offers", json=shape),
             )
 
         five = {**OFFER, "bundle_count": 5}

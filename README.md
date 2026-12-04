@@ -85,7 +85,7 @@ uv run pytest --cov=src/ostatki --cov-report=term-missing   # с покрыти�
 ```bash
 uv run ruff format --check .     # формат
 uv run ruff check .              # линтер
-uv run mypy src/ tests/          # типы
+uv run mypy src/ tests/ scripts/ # типы
 ```
 
 Конвейер дополнительно проверяет границы слоёв по `ADR-0003` (задание `boundaries`: в `domain/`, `services/`, `ports/` нет каркаса, драйверов и адаптеров) и совпадение глоссария с кодом (задание `language`: каждое имя из [единого языка](docs/domain/ubiquitous-language.md) есть в `src/`, запрещённых слов в именах классов нет).
