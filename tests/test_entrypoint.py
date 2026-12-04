@@ -62,6 +62,7 @@ def test_rejected_value_is_not_quoted_in_the_log(
 ) -> None:
     """The field is named; its value — possibly a password — is not (NFR-05)."""
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db:5432/ostatki")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-for-signing-tokens-0123456789")
     monkeypatch.setenv(name, value)
 
     with pytest.raises(SystemExit):
@@ -76,6 +77,7 @@ def test_server_is_started_with_settings_from_environment(
     monkeypatch: pytest.MonkeyPatch, server_calls: list[dict[str, Any]]
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db:5432/ostatki")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-for-signing-tokens-0123456789")
     monkeypatch.setenv("PORT", "9090")
 
     entrypoint.main()
@@ -92,6 +94,7 @@ def test_server_does_not_install_its_own_log_format(
 ) -> None:
     """Two formats in one stream cannot be parsed by field."""
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db:5432/ostatki")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-for-signing-tokens-0123456789")
 
     entrypoint.main()
 

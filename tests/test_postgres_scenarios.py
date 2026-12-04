@@ -18,8 +18,9 @@ import pytest
 from ostatki.adapters.logging_events import LoggingBookingEvents
 from ostatki.adapters.storage import PostgresStorage
 from ostatki.adapters.system import SecretPickupCodes, UuidGenerator
+from ostatki.domain.access.model import Requester
 from ostatki.domain.booking import errors
-from ostatki.domain.booking.ids import BakeryId, BookingId, BuyerId, OfferId, StaffId
+from ostatki.domain.booking.ids import BakeryId, BookingId, BuyerId, OfferId
 from ostatki.domain.booking.model import Booking, Offer
 from ostatki.ports.repositories import OfferRepository
 from ostatki.services.admission import default_booking_rules
@@ -27,7 +28,7 @@ from ostatki.services.booking_service import BookingRequest, BookingService
 from ostatki.services.cancellation import BuyerCancellation
 from ostatki.services.offer_service import OfferService, PublishOffer
 from ostatki.services.pickup import IssueByCode
-from tests.doubles import OMSK_ZONE, FixedClock
+from tests.doubles import OMSK_ZONE, FixedClock, staff
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -36,10 +37,8 @@ BUYERS = (
     BuyerId("a0000000-0000-4000-8000-000000000001"),
     BuyerId("a0000000-0000-4000-8000-000000000002"),
 )
-ADMIN, SELLER = (
-    StaffId("a0000000-0000-4000-8000-000000000011"),
-    StaffId("a0000000-0000-4000-8000-000000000012"),
-)
+ADMIN = staff(KOLOSOK, "admin", account="a0000000-0000-4000-8000-000000000011")
+SELLER = staff(KOLOSOK, "seller", account="a0000000-0000-4000-8000-000000000012")
 START = datetime(2030, 10, 14, 19, 0, tzinfo=OMSK_ZONE)
 BEFORE_WINDOW = FixedClock(START - timedelta(hours=1))
 
@@ -58,7 +57,8 @@ async def _publish(storage: PostgresStorage, bundle_count: int) -> Offer:
                 bundle_count=bundle_count,
                 pickup_starts_at=START,
                 pickup_ends_at=START + timedelta(minutes=90),
-            )
+            ),
+            ADMIN,
         )
 
 
@@ -148,7 +148,7 @@ async def _booked(storage: PostgresStorage, bundle_count: int = 2) -> Booking:
         ).create(BookingRequest(offer_id=offer.id, buyer_id=BUYERS[0], bundle_count=bundle_count))
 
 
-async def _issue(storage: PostgresStorage, code: str, staff: StaffId) -> Booking:
+async def _issue(storage: PostgresStorage, code: str, staff: Requester) -> Booking:
     async with storage.session() as repositories:
         return await IssueByCode(repositories.bookings, FixedClock(START.replace(minute=12))).issue(
             KOLOSOK, code, staff

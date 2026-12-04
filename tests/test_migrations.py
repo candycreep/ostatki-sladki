@@ -101,8 +101,8 @@ def test_expansion_copies_every_finished_booking_into_the_changes(empty_database
     async def fill_and_read() -> list[tuple[str, str | None, str | None]]:
         connection = await asyncpg.connect(empty_database_url)
         try:
-            for seed in sorted((ROOT / "seeds").glob("*.sql")):
-                await connection.execute(seed.read_text(encoding="utf-8"))
+            # Only the bakeries: the accounts seed has columns of a later version
+            await connection.execute((ROOT / "seeds" / "01_bakeries.sql").read_text("utf-8"))
             await connection.execute(_BOOKINGS_BEFORE_0004)
             await asyncio.to_thread(command.upgrade, config, "0004")
             rows = await connection.fetch(
@@ -121,6 +121,11 @@ def test_expansion_copies_every_finished_booking_into_the_changes(empty_database
 
 
 _BOOKINGS_BEFORE_0004 = """
+    INSERT INTO accounts (id, email, kind) VALUES
+      ('a0000000-0000-4000-8000-000000000001', 'buyer1@example.com', 'buyer'),
+      ('a0000000-0000-4000-8000-000000000002', 'buyer2@example.com', 'buyer'),
+      ('a0000000-0000-4000-8000-000000000011', 'admin@kolosok.example.com', 'staff'),
+      ('a0000000-0000-4000-8000-000000000012', 'seller@kolosok.example.com', 'staff');
     INSERT INTO offers (id, bakery_id, pickup_point_id, title, contents, regular_price_kopecks,
                         reduced_price_kopecks, bundle_count, remaining,
                         window_starts_at, window_ends_at)
@@ -157,8 +162,8 @@ def test_contraction_rollback_brings_authors_and_reasons_back(empty_database_url
     async def scenario() -> list[tuple[str, str | None, str | None, str | None]]:
         connection = await asyncpg.connect(empty_database_url)
         try:
-            for seed in sorted((ROOT / "seeds").glob("*.sql")):
-                await connection.execute(seed.read_text(encoding="utf-8"))
+            # Only the bakeries: the accounts seed has columns of a later version
+            await connection.execute((ROOT / "seeds" / "01_bakeries.sql").read_text("utf-8"))
             await connection.execute(_BOOKINGS_BEFORE_0004)
             await asyncio.to_thread(command.upgrade, config, "head")
             await asyncio.to_thread(command.downgrade, config, "0004")

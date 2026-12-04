@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from ostatki.adapters.in_memory import InMemoryPickupPoints
 from ostatki.adapters.storage import MemoryStorage
+from ostatki.domain.access.model import AccountId, Requester, Role
 from ostatki.domain.booking.ids import BakeryId
 from ostatki.domain.booking.model import BookingCreated, PickupCode
 from ostatki.services.admission import BookingAttempt
@@ -75,3 +76,17 @@ class RejectingRule:
 
     async def check(self, attempt: BookingAttempt) -> None:
         raise self._error
+
+
+def staff(bakery: str, role: str = "admin", account: str | None = None) -> Requester:
+    """A staff member of the bakery, as an access token would describe them."""
+    return Requester(
+        account_id=AccountId(account or f"{role}-of-{bakery}"),
+        role=Role(role),
+        bakery_id=bakery,
+        session_id="session-1",
+    )
+
+
+def buyer(account: str = "buyer-1") -> Requester:
+    return Requester(AccountId(account), Role.BUYER, None, "session-1")

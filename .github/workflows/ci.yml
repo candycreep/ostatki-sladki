@@ -123,7 +123,7 @@ jobs:
         run: uv run ruff check .
 
       - name: Type check
-        run: uv run mypy src/ tests/ scripts/
+        run: uv run mypy src/ tests/
 
       # Images of the integration tests, pulled before the clock starts: the 60 s
       # of NFR-07 measure the tests, not the network

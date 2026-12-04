@@ -109,7 +109,7 @@ uv run pytest --ignore=tests/test_migrations.py --ignore-glob='tests/test_postgr
 ```bash
 uv run ruff format --check .     # формат
 uv run ruff check .              # линтер
-uv run mypy src/ tests/ scripts/ # типы
+uv run mypy src/ tests/          # типы
 ```
 
 Конвейер дополнительно проверяет границы слоёв по `ADR-0003` (задание `boundaries`: в `domain/`, `services/`, `ports/` нет каркаса, драйверов и адаптеров) и совпадение глоссария с кодом (задание `language`: каждое имя из [единого языка](docs/domain/ubiquitous-language.md) есть в `src/`, запрещённых слов в именах классов нет).
@@ -165,7 +165,6 @@ docker compose logs --no-log-prefix api | grep '"request_id": "<id из заго
 │   ├── services/            # сценарии публикации и брони, правила допуска брони
 │   └── adapters/            # реализации портов; http/ — обработчики и корень композиции
 ├── tests/                   # тесты: pytest, без базы и сети
-├── scripts/                 # разовые проверки: сравнение ответов с версией до рефакторинга
 ├── docs/
 │   ├── requirements.md      # что строим и для кого: требования с идентификаторами
 │   ├── traceability.md      # требование → решение → код → проверка

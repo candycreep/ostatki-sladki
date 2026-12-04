@@ -20,7 +20,7 @@ from ostatki.domain.booking.model import (
     Price,
 )
 
-_SELECT_OFFER = """
+SELECT_OFFER = """
     SELECT o.id, o.bakery_id, o.title, o.contents,
            o.regular_price_kopecks, o.reduced_price_kopecks,
            o.bundle_count, o.remaining, o.window_starts_at, o.window_ends_at,
@@ -68,10 +68,10 @@ class PostgresOfferRepository:
         key = as_uuid(offer_id)
         if key is None:
             return None
-        row = await self._connection.fetchrow(_SELECT_OFFER, key)
+        row = await self._connection.fetchrow(SELECT_OFFER, key)
         if row is None:
             return None
-        offer = _to_offer(row)
+        offer = to_offer(row)
         self._loaded[offer.id] = offer
         return offer
 
@@ -129,7 +129,7 @@ class PostgresPickupPoints:
         return ZoneInfo(name) if name is not None else None
 
 
-def _to_offer(row: asyncpg.Record) -> Offer:
+def to_offer(row: asyncpg.Record) -> Offer:
     """Rows into the aggregate. The window comes back in the point's time zone:
     the database keeps moments, the zone lives in pickup_points."""
     zone = ZoneInfo(row["time_zone"])

@@ -3,10 +3,9 @@
 from datetime import datetime
 
 from ostatki.domain.booking.ids import BakeryId, BookingId, OfferId
+from ostatki.domain.errors import DomainError
 
-
-class DomainError(Exception):
-    """Base class for rule violations."""
+__all__ = ["DomainError"]  # the base is shared with the other contexts
 
 
 # --- publication of an offer (FR-01) -------------------------------------------
@@ -172,3 +171,31 @@ class CancellationTooLate(CancellationRejected):
     def __init__(self, ends_at: datetime) -> None:
         super().__init__(f"the window has started; not collected from {ends_at.isoformat()}")
         self.ends_at = ends_at
+
+
+# --- lab 4B: several broken fields at once, a bakery that is not one's own ---------------
+
+
+class InvalidOfferFields(InvalidOffer):
+    """Every rule the offer breaks, not only the first one (AC-01.5)."""
+
+    def __init__(self, problems: "tuple[InvalidOffer, ...]") -> None:
+        super().__init__("; ".join(str(p) for p in problems))
+        self.problems = problems
+
+
+class BakeryNotFound(DomainError):
+    """No such bakery for this requester — or it is another bakery: the answer is
+    the same (NFR-02, AC-01.6, AC-04.6)."""
+
+
+class InvalidCursor(DomainError):
+    """The page cursor was not produced by this API, or was damaged."""
+
+
+class PlaceNotFound(DomainError):
+    """The address is not recognised (AC-02.4)."""
+
+
+class PlacesUnavailable(DomainError):
+    """The address service does not answer."""

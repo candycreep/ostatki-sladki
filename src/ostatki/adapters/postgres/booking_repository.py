@@ -30,7 +30,7 @@ from ostatki.domain.booking.model import (
 # Expand-then-contract, release 0.8.1: the issue or cancellation of a booking is read
 # from the table of changes. A booking changes once (И-7), so one LEFT JOIN brings the
 # whole aggregate in the same query — no second query per booking
-_SELECT_BOOKING = """
+SELECT_BOOKING = """
     SELECT b.id, b.offer_id, b.bakery_id, b.buyer_id, b.bundle_count, b.pickup_code,
            b.status, b.created_at,
            c.to_status, c.changed_by, c.reason, c.changed_at,
@@ -51,22 +51,22 @@ _LOCK_BY_ID = """
     SELECT id FROM bookings WHERE id = $1 FOR UPDATE
 """
 
-_BY_ID = (
-    _SELECT_BOOKING
+BY_ID = (
+    SELECT_BOOKING
     + """
      WHERE b.id = $1
 """
 )
 
 _FIND_ACTIVE = (
-    _SELECT_BOOKING
+    SELECT_BOOKING
     + """
      WHERE b.buyer_id = $1 AND b.offer_id = $2 AND b.status = 'created'
 """
 )
 
 # The created booking first; failing that, the latest issued one (AC-05.2). Locked,
-# then read by _BY_ID, for the reason above
+# then read by BY_ID, for the reason above
 _LOCK_BY_CODE = """
     SELECT id FROM bookings
      WHERE bakery_id = $1 AND pickup_code = $2 AND status IN ('created', 'issued')
@@ -151,7 +151,7 @@ class PostgresBookingRepository:
         if buyer is None or offer is None:
             return None
         row = await self._connection.fetchrow(_FIND_ACTIVE, buyer, offer)
-        return _to_booking(row) if row else None
+        return to_booking(row) if row else None
 
     async def code_in_use(self, bakery_id: BakeryId, code: PickupCode) -> bool:
         bakery = as_uuid(bakery_id)
@@ -175,8 +175,8 @@ class PostgresBookingRepository:
         locked = await self._connection.fetchval(lock, *args)
         if locked is None:
             return None
-        row = await self._connection.fetchrow(_BY_ID, locked)
-        return _to_booking(row) if row else None
+        row = await self._connection.fetchrow(BY_ID, locked)
+        return to_booking(row) if row else None
 
     async def save(self, booking: Booking) -> None:
         issued, cancellation = booking.issued, booking.cancellation
@@ -202,7 +202,7 @@ class PostgresBookingRepository:
         )
 
 
-def _to_booking(row: asyncpg.Record) -> Booking:
+def to_booking(row: asyncpg.Record) -> Booking:
     """Rows into the aggregate: a booking with its issue or cancellation, and the
     window of its offer in the time zone of the pickup point."""
     zone = ZoneInfo(row["time_zone"])

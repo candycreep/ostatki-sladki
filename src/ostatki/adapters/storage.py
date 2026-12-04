@@ -13,16 +13,28 @@ from typing import Protocol
 import asyncpg
 
 from ostatki.adapters.in_memory import (
+    InMemoryAccounts,
     InMemoryBookingRepository,
+    InMemoryIdempotencyKeys,
     InMemoryOfferRepository,
     InMemoryPickupPoints,
+    InMemoryRefreshTokens,
+)
+from ostatki.adapters.postgres.access_repository import (
+    PostgresAccounts,
+    PostgresIdempotencyKeys,
+    PostgresRefreshTokens,
 )
 from ostatki.adapters.postgres.booking_repository import PostgresBookingRepository
+from ostatki.adapters.postgres.catalog import PostgresBookingLedger, PostgresOfferCatalog
 from ostatki.adapters.postgres.db import UnitOfWork
 from ostatki.adapters.postgres.offer_repository import (
     PostgresOfferRepository,
     PostgresPickupPoints,
 )
+from ostatki.ports.access import Accounts, RefreshTokens
+from ostatki.ports.catalog import BookingLedger, OfferCatalog
+from ostatki.ports.idempotency import IdempotencyKeys
 from ostatki.ports.pickup_points import PickupPoints
 from ostatki.ports.repositories import BookingRepository, OfferRepository
 
@@ -32,6 +44,13 @@ class Repositories:
     offers: OfferRepository
     bookings: BookingRepository
     points: PickupPoints
+    accounts: Accounts
+    refresh_tokens: RefreshTokens
+    keys: IdempotencyKeys
+    # Lists of the API are read from PostgreSQL only: the memory storage serves the
+    # tests of the scenarios and of the service skeleton, which do not read lists
+    catalog: OfferCatalog | None = None
+    ledger: BookingLedger | None = None
 
 
 class Storage(Protocol):
@@ -45,10 +64,20 @@ class MemoryStorage:
     offers: InMemoryOfferRepository = field(default_factory=InMemoryOfferRepository)
     bookings: InMemoryBookingRepository = field(default_factory=InMemoryBookingRepository)
     points: InMemoryPickupPoints = field(default_factory=InMemoryPickupPoints)
+    accounts: InMemoryAccounts = field(default_factory=InMemoryAccounts)
+    refresh_tokens: InMemoryRefreshTokens = field(default_factory=InMemoryRefreshTokens)
+    keys: InMemoryIdempotencyKeys = field(default_factory=InMemoryIdempotencyKeys)
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[Repositories]:
-        yield Repositories(offers=self.offers, bookings=self.bookings, points=self.points)
+        yield Repositories(
+            offers=self.offers,
+            bookings=self.bookings,
+            points=self.points,
+            accounts=self.accounts,
+            refresh_tokens=self.refresh_tokens,
+            keys=self.keys,
+        )
 
 
 class PostgresStorage:
@@ -62,4 +91,9 @@ class PostgresStorage:
                 offers=PostgresOfferRepository(connection),
                 bookings=PostgresBookingRepository(connection),
                 points=PostgresPickupPoints(connection),
+                accounts=PostgresAccounts(connection),
+                refresh_tokens=PostgresRefreshTokens(connection),
+                keys=PostgresIdempotencyKeys(connection),
+                catalog=PostgresOfferCatalog(connection),
+                ledger=PostgresBookingLedger(connection),
             )

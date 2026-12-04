@@ -3,6 +3,9 @@
 from fastapi.testclient import TestClient
 
 from ostatki.adapters.http.middleware import REQUEST_ID_HEADER
+from ostatki.app import create_app
+from ostatki.config import Settings
+from tests.doubles import memory_storage
 
 
 def test_health_returns_ok(client: TestClient) -> None:
@@ -59,8 +62,17 @@ def test_unknown_path_returns_404(client: TestClient) -> None:
     assert response.headers[REQUEST_ID_HEADER]
 
 
-def test_api_description_is_published(client: TestClient) -> None:
-    response = client.get("/openapi.json")
+def test_generated_description_is_closed_outside_development(client: TestClient) -> None:
+    """Least surface (lab 2V): the contract is docs/api/openapi.yaml; the generated
+    description and /docs are open only in development."""
+    assert client.get("/openapi.json").status_code == 404
+    assert client.get("/docs").status_code == 404
+
+
+def test_generated_description_is_open_in_development(settings: Settings) -> None:
+    development = settings.model_copy(update={"environment": "development"})
+    with TestClient(create_app(settings=development, storage=memory_storage())) as client:
+        response = client.get("/openapi.json")
 
     assert response.status_code == 200
     assert {"/health", "/version"} <= set(response.json()["paths"])

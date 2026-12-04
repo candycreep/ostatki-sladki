@@ -8,6 +8,13 @@ from pydantic import ValidationError
 from ostatki.config import Settings
 
 VALID_DATABASE_URL = "postgresql://user:secret@localhost:5432/ostatki"
+VALID_JWT_SECRET = "a-long-enough-secret-for-signing-0123456789"
+
+
+@pytest.fixture(autouse=True)
+def _signing_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test here starts with the required secret set; tests of the secret unset it."""
+    monkeypatch.setenv("JWT_SECRET", VALID_JWT_SECRET)
 
 
 def test_defaults_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -151,3 +158,42 @@ def test_unknown_environment_variable_is_ignored(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("LOG_LEVL", "debug")
 
     assert Settings().log_level == "info"  # type: ignore[call-arg]
+
+
+# --- lab 4B: the signing secret of access tokens ----------------------------------------
+
+
+def test_missing_signing_secret_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No default: with a known secret anyone could sign an access token."""
+    monkeypatch.setenv("DATABASE_URL", VALID_DATABASE_URL)
+    monkeypatch.delenv("JWT_SECRET")
+
+    with pytest.raises(ValidationError, match="jwt_secret"):
+        Settings()  # type: ignore[call-arg]
+
+
+def test_short_signing_secret_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_DATABASE_URL)
+    monkeypatch.setenv("JWT_SECRET", "short")
+
+    with pytest.raises(ValidationError, match="jwt_secret"):
+        Settings()  # type: ignore[call-arg]
+
+
+def test_signing_secret_is_not_printed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SecretStr: logging the whole settings object does not leak the secret."""
+    monkeypatch.setenv("DATABASE_URL", VALID_DATABASE_URL)
+
+    settings = Settings()  # type: ignore[call-arg]
+
+    assert VALID_JWT_SECRET not in repr(settings)
+    assert VALID_JWT_SECRET not in str(settings.model_dump())
+
+
+@pytest.mark.parametrize("minutes", [0, 61])
+def test_access_token_lifetime_is_bounded(monkeypatch: pytest.MonkeyPatch, minutes: int) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_DATABASE_URL)
+    monkeypatch.setenv("ACCESS_TOKEN_TTL_MINUTES", str(minutes))
+
+    with pytest.raises(ValidationError, match="access_token_ttl_minutes"):
+        Settings()  # type: ignore[call-arg]

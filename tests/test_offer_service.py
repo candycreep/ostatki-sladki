@@ -5,10 +5,13 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from ostatki.adapters.in_memory import InMemoryOfferRepository, InMemoryPickupPoints
+from ostatki.domain.access.errors import RoleNotAllowed
 from ostatki.domain.booking import errors
 from ostatki.domain.booking.ids import BakeryId, OfferId
 from ostatki.services.offer_service import OfferService, PublishOffer
-from tests.doubles import OMSK_ZONE, FixedClock, SequentialIds
+from tests.doubles import OMSK_ZONE, FixedClock, SequentialIds, staff
+
+ADMIN = staff("kolosok")
 
 OMSK = timezone(timedelta(hours=6))
 START = datetime(2030, 10, 14, 19, 0, tzinfo=OMSK)
@@ -42,7 +45,7 @@ async def test_published_offer_is_stored_with_full_remaining() -> None:
     """AC-01.1 at 18:10."""
     offers = InMemoryOfferRepository()
 
-    offer = await _service(START.replace(hour=18, minute=10), offers).publish(_request())
+    offer = await _service(START.replace(hour=18, minute=10), offers).publish(_request(), ADMIN)
 
     assert offer.id == "id-1"
     assert offer.remaining == 6
@@ -57,25 +60,45 @@ async def test_published_offer_is_stored_with_full_remaining() -> None:
 async def test_window_that_has_ended_cannot_be_published(now: datetime, published: bool) -> None:
     """AC-01.5 at the boundary, impossible to test while the handler read the system clock."""
     if published:
-        assert (await _service(now).publish(_request())).remaining == 6
+        assert (await _service(now).publish(_request(), ADMIN)).remaining == 6
     else:
         with pytest.raises(errors.PickupWindowEnded):
-            await _service(now).publish(_request())
+            await _service(now).publish(_request(), ADMIN)
 
 
 async def test_rejected_offer_is_not_stored() -> None:
     offers = InMemoryOfferRepository()
 
     with pytest.raises(errors.ReducedPriceNotBelowRegular):
-        await _service(START, offers).publish(_request(reduced_price_kopecks=36000))
+        await _service(START, offers).publish(_request(reduced_price_kopecks=36000), ADMIN)
 
     assert await offers.get(OfferId("id-1")) is None
 
 
-async def test_checks_keep_their_order_title_first() -> None:
-    """Several broken fields: the first one named is the title, as before refactoring."""
-    with pytest.raises(errors.BlankTitle):
-        await _service(START).publish(_request(title=" ", bundle_count=0, reduced_price_kopecks=0))
+async def test_every_broken_field_is_named() -> None:
+    """AC-01.5: the answer names each field with an error, not only the first one."""
+    with pytest.raises(errors.InvalidOfferFields) as raised:
+        await _service(START).publish(
+            _request(title=" ", bundle_count=0, reduced_price_kopecks=0), ADMIN
+        )
+
+    assert [type(p) for p in raised.value.problems] == [
+        errors.BlankTitle,
+        errors.NonPositivePrice,
+        errors.OfferBundleCountOutOfRange,
+    ]
+
+
+async def test_seller_cannot_publish() -> None:
+    """NFR-02: publication is for the administrator; a seller gets 403."""
+    with pytest.raises(RoleNotAllowed):
+        await _service(START).publish(_request(), staff("kolosok", "seller"))
+
+
+async def test_staff_of_another_bakery_sees_no_bakery() -> None:
+    """AC-01.6: the same answer as for a bakery that does not exist."""
+    with pytest.raises(errors.BakeryNotFound):
+        await _service(START).publish(_request(), staff("khlebnitsa"))
 
 
 # --- lab 4A: the bakery and its pickup point ------------------------------------------
@@ -86,7 +109,9 @@ async def test_bakery_without_a_pickup_point_cannot_publish() -> None:
     offers = InMemoryOfferRepository()
 
     with pytest.raises(errors.UnknownBakery):
-        await _service(START, offers).publish(_request(bakery_id=BakeryId("khlebnitsa")))
+        await _service(START, offers).publish(
+            _request(bakery_id=BakeryId("khlebnitsa")), staff("khlebnitsa")
+        )
 
     assert await offers.get(OfferId("id-1")) is None
 
@@ -119,12 +144,12 @@ async def test_local_day_is_the_day_of_the_pickup_point(
     request = _request(pickup_starts_at=starts_at, pickup_ends_at=ends_at)
 
     if published:
-        offer = await _service(START.replace(hour=12)).publish(request)
+        offer = await _service(START.replace(hour=12)).publish(request, ADMIN)
         assert offer.window.starts_at.tzinfo == OMSK_ZONE
         assert offer.window.starts_at.hour == 19
     else:
         with pytest.raises(errors.PickupWindowSpansTwoDays):
-            await _service(START.replace(hour=12)).publish(request)
+            await _service(START.replace(hour=12)).publish(request, ADMIN)
 
 
 async def test_moment_without_a_zone_is_rejected_not_guessed() -> None:
@@ -132,5 +157,5 @@ async def test_moment_without_a_zone_is_rejected_not_guessed() -> None:
 
     with pytest.raises(errors.PickupWindowWithoutTimeZone):
         await _service(START.replace(hour=12)).publish(
-            _request(pickup_starts_at=naive, pickup_ends_at=naive + timedelta(hours=1))
+            _request(pickup_starts_at=naive, pickup_ends_at=naive + timedelta(hours=1)), ADMIN
         )
