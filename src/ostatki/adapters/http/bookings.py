@@ -155,6 +155,10 @@ async def create_booking(
     body: CreateBookingBody,
     service: Annotated[BookingService, Depends(get_booking_service)],
 ) -> BookingResponse:
+    # The scenario is synchronous and called from an async handler: between the check of
+    # `remaining` and the reservation there is no await, so with in-memory storage two
+    # requests cannot interleave. A plain `def` handler would run in a thread pool and lose
+    # that. With a database the guarantee moves to a transaction (NFR-04, lab 4A).
     try:
         booking = service.create(
             BookingRequest(
