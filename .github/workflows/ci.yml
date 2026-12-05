@@ -198,15 +198,23 @@ jobs:
       - name: Two bookings of the last bundle at once give 201 and 409 (NFR-04)
         run: |
           for f in seeds/*.sql; do docker compose exec -T db psql -q -U ostatki -d ostatki < "$f"; done
+          token() {
+            curl -fsS -X POST http://localhost:8080/v1/auth/tokens -H 'Content-Type: application/json' \
+              -d "{\"email\":\"$1\",\"password\":\"$2\"}" \
+              | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])"
+          }
+          admin=$(token admin@kolosok.example.com kolosok-admin-dev-password)
+          buyer1=$(token buyer1@example.com buyer1-dev-password)
+          buyer2=$(token buyer2@example.com buyer2-dev-password)
           day=$(TZ=Asia/Omsk date -d tomorrow +%Y-%m-%d)
-          offer=$(curl -fsS -X POST http://localhost:8080/bakeries/b0000000-0000-4000-8000-000000000001/offers \
-            -H 'Content-Type: application/json' \
+          offer=$(curl -fsS -X POST http://localhost:8080/v1/bakeries/b0000000-0000-4000-8000-000000000001/offers \
+            -H 'Content-Type: application/json' -H "Authorization: Bearer $admin" \
             -d "{\"title\":\"Набор\",\"contents\":\"хлеб\",\"regular_price_kopecks\":36000,\"reduced_price_kopecks\":15000,\"bundle_count\":1,\"pickup_starts_at\":\"${day}T19:00:00+06:00\",\"pickup_ends_at\":\"${day}T20:30:00+06:00\"}" \
             | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])")
-          for buyer in 1 2; do
-            curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:8080/bookings \
-              -H 'Content-Type: application/json' \
-              -d "{\"offer_id\":\"$offer\",\"buyer_id\":\"a0000000-0000-4000-8000-00000000000$buyer\",\"bundle_count\":1}" &
+          for buyer in "$buyer1" "$buyer2"; do
+            curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:8080/v1/bookings \
+              -H 'Content-Type: application/json' -H "Authorization: Bearer $buyer" \
+              -d "{\"offer_id\":\"$offer\",\"bundle_count\":1}" &
           done > codes.txt
           wait
           sort codes.txt | tr '\n' ' '
