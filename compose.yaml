@@ -18,9 +18,9 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       PORT: 8080
     depends_on:
-      db:
-        # Ждать, пока база начнёт принимать соединения, а не только запуска контейнера
-        condition: service_healthy
+      # Схема применена до старта: сервис создаёт пул при старте и сразу работает с ней
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
       interval: 3s
@@ -28,6 +28,21 @@ services:
       retries: 10
       start_period: 5s
     restart: unless-stopped
+
+  # Разовая служба: применяет миграции и завершается. Схему меняют только миграции
+  migrate:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-0.0.0-dev}
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql://ostatki:ostatki@db:5432/ostatki
+    depends_on:
+      db:
+        # Ждать, пока база начнёт принимать соединения, а не только запуска контейнера
+        condition: service_healthy
+    restart: "no"
 
   db:
     image: postgres:17-alpine

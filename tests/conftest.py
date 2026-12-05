@@ -1,13 +1,23 @@
 """Shared fixtures."""
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+import pytest_asyncio
 from fastapi.testclient import TestClient
 
 from ostatki.app import create_app
 from ostatki.config import Settings
+from tests.database import POSTGRES_IMAGE, ROOT, alembic_config
+from tests.doubles import memory_storage
+
+if TYPE_CHECKING:  # heavy imports only where the database is used
+    import asyncpg
+    from testcontainers.community.postgres import PostgresContainer
+
+    from ostatki.adapters.postgres.db import Connection
 
 TEST_DATABASE_URL = "postgresql://test:test@localhost:5432/test"
 
@@ -43,6 +53,58 @@ def settings() -> Settings:
 
 @pytest.fixture
 def client(settings: Settings) -> Iterator[TestClient]:
-    """Test client calling the application in-process, without a network server."""
-    with TestClient(create_app(settings=settings)) as test_client:
+    """Test client calling the application in-process, without a network server
+    and without a database: the storage is in memory."""
+    with TestClient(create_app(settings=settings, storage=memory_storage())) as test_client:
         yield test_client
+
+
+# --- PostgreSQL in a container: integration tests only --------------------------------
+#
+# The container is started once per test run (seconds), migrations are applied once.
+# Repository tests are isolated by rolling back a transaction (microseconds); tests of
+# concurrent requests need committed rows and use their own fresh identifiers.
+
+
+@pytest.fixture(scope="session")
+def postgres_container() -> Iterator["PostgresContainer"]:
+    from testcontainers.community.postgres import PostgresContainer
+
+    with PostgresContainer(POSTGRES_IMAGE, driver=None) as container:
+        yield container
+
+
+@pytest.fixture(scope="session")
+def migrated_database_url(postgres_container: "PostgresContainer") -> str:
+    """Schema by migrations, development data by the seeds — the same path as anywhere."""
+    from alembic import command
+
+    url: str = postgres_container.get_connection_url()
+    command.upgrade(alembic_config(url), "head")
+    return url
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def pool(migrated_database_url: str) -> AsyncIterator["asyncpg.Pool"]:
+    import asyncpg
+
+    created = await asyncpg.create_pool(migrated_database_url, min_size=1, max_size=6)
+    async with created.acquire() as connection:
+        for seed in sorted((ROOT / "seeds").glob("*.sql")):
+            await connection.execute(seed.read_text(encoding="utf-8"))
+    try:
+        yield created
+    finally:
+        await created.close()
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def connection(pool: "asyncpg.Pool") -> AsyncIterator["Connection"]:
+    """Each repository test runs inside a transaction rolled back afterwards."""
+    async with pool.acquire() as conn:
+        transaction = conn.transaction()
+        await transaction.start()
+        try:
+            yield conn
+        finally:
+            await transaction.rollback()

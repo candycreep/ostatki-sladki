@@ -49,9 +49,9 @@ erDiagram
         uuid published_by FK "сотрудник, опубликовавший"
         text publish_key "ключ повтора, уникален вместе с published_by"
         text title
-        text composition
+        text contents "имена — как в коде и API (ЛР 3Б); исправлено в ЛР 4А"
         int regular_price_kopecks
-        int discounted_price_kopecks
+        int reduced_price_kopecks
         int bundle_count "от 1 до 50"
         int remaining "от 0 до bundle_count"
         numeric pickup_latitude "снимок координат точки"
@@ -66,7 +66,7 @@ erDiagram
     BOOKINGS {
         uuid id PK
         uuid offer_id FK
-        uuid bakery_id FK "для уникальности кода в пекарне"
+        uuid bakery_id FK "вместе с offer_id: пекарня брони = пекарня предложения"
         uuid buyer_id FK
         text booking_key "ключ повтора, уникален вместе с buyer_id"
         int bundle_count "от 1 до 3"

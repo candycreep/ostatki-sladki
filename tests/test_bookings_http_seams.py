@@ -11,10 +11,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from fastapi import Request
 from fastapi.testclient import TestClient
 
-from ostatki.adapters.http.dependencies import Storage, get_booking_service, get_offer_service
+from ostatki.adapters.http.dependencies import (
+    ScenarioRepositories,
+    get_booking_service,
+    get_offer_service,
+)
 from ostatki.adapters.logging_events import LoggingBookingEvents
 from ostatki.adapters.system import SecretPickupCodes, UuidGenerator
 from ostatki.app import create_app
@@ -24,7 +27,7 @@ from ostatki.ports.pickup_codes import PickupCodeGenerator
 from ostatki.services.admission import BookingRule, default_booking_rules
 from ostatki.services.booking_service import BookingService
 from ostatki.services.offer_service import OfferService
-from tests.doubles import FixedClock, RejectingRule, ScriptedPickupCodes
+from tests.doubles import FixedClock, RejectingRule, ScriptedPickupCodes, memory_storage
 
 OMSK = timezone(timedelta(hours=6))
 OFFER = {
@@ -47,22 +50,22 @@ def _client(
     raise_server_exceptions: bool = True,
 ) -> TestClient:
     """The application with both scenarios built on the given clock."""
-    app = create_app(settings=settings)
+    app = create_app(settings=settings, storage=memory_storage())
 
-    def offer_service(request: Request) -> OfferService:
-        storage: Storage = request.app.state.storage
-        return OfferService(offers=storage.offers, clock=clock, ids=UuidGenerator())
+    def offer_service(repositories: ScenarioRepositories) -> OfferService:
+        return OfferService(
+            offers=repositories.offers, points=repositories.points, clock=clock, ids=UuidGenerator()
+        )
 
-    def booking_service(request: Request) -> BookingService:
-        storage: Storage = request.app.state.storage
+    def booking_service(repositories: ScenarioRepositories) -> BookingService:
         return BookingService(
-            offers=storage.offers,
-            bookings=storage.bookings,
+            offers=repositories.offers,
+            bookings=repositories.bookings,
             clock=clock,
             ids=UuidGenerator(),
             codes=codes or SecretPickupCodes(),
             events=LoggingBookingEvents(),
-            rules=default_booking_rules(storage.bookings) if rules is None else rules,
+            rules=default_booking_rules(repositories.bookings) if rules is None else rules,
         )
 
     app.dependency_overrides[get_offer_service] = offer_service

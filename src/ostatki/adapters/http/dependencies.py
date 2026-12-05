@@ -1,44 +1,52 @@
 """Composition root: the single place where implementations are chosen.
 
 It belongs to the delivery layer — it uses FastAPI dependencies — so that
-domain/ and services/ know nothing about the framework. Each application
-gets its own storage (built in create_app): no state is shared between
-two applications, and HTTP tests do not depend on each other.
+domain/ and services/ know nothing about the framework or the database.
+
+The transaction boundary is here, around the whole scenario: a session of the
+storage is opened before the handler and closed after it, before the answer is
+sent (scope="function"). So the client never sees 201 for a booking that was
+not committed, and an error in the handler rolls everything back.
 """
 
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator
+from typing import Annotated
 
-from fastapi import Request
+from fastapi import Depends, Request
 
-from ostatki.adapters.in_memory import InMemoryBookingRepository, InMemoryOfferRepository
 from ostatki.adapters.logging_events import LoggingBookingEvents
+from ostatki.adapters.storage import Repositories, Storage
 from ostatki.adapters.system import SecretPickupCodes, SystemClock, UuidGenerator
 from ostatki.services.admission import default_booking_rules
 from ostatki.services.booking_service import BookingService
 from ostatki.services.offer_service import OfferService
 
 
-@dataclass(frozen=True, slots=True)
-class Storage:
-    """Storage of one application. In lab 4A: a connection pool to PostgreSQL."""
-
-    offers: InMemoryOfferRepository = field(default_factory=InMemoryOfferRepository)
-    bookings: InMemoryBookingRepository = field(default_factory=InMemoryBookingRepository)
-
-
-def get_offer_service(request: Request) -> OfferService:
+async def get_repositories(request: Request) -> AsyncIterator[Repositories]:
     storage: Storage = request.app.state.storage
-    return OfferService(offers=storage.offers, clock=SystemClock(), ids=UuidGenerator())
+    async with storage.session() as repositories:
+        yield repositories
 
 
-def get_booking_service(request: Request) -> BookingService:
-    storage: Storage = request.app.state.storage
+ScenarioRepositories = Annotated[Repositories, Depends(get_repositories, scope="function")]
+
+
+def get_offer_service(repositories: ScenarioRepositories) -> OfferService:
+    return OfferService(
+        offers=repositories.offers,
+        points=repositories.points,
+        clock=SystemClock(),
+        ids=UuidGenerator(),
+    )
+
+
+def get_booking_service(repositories: ScenarioRepositories) -> BookingService:
     return BookingService(
-        offers=storage.offers,
-        bookings=storage.bookings,
+        offers=repositories.offers,
+        bookings=repositories.bookings,
         clock=SystemClock(),
         ids=UuidGenerator(),
         codes=SecretPickupCodes(),
         events=LoggingBookingEvents(),
-        rules=default_booking_rules(storage.bookings),
+        rules=default_booking_rules(repositories.bookings),
     )

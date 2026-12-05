@@ -15,6 +15,7 @@ from ostatki.adapters.http.middleware import REQUEST_ID_HEADER, request_context
 from ostatki.app import create_app
 from ostatki.config import Settings
 from ostatki.logging import configure_logging
+from tests.doubles import memory_storage
 
 REQUIRED_FIELDS = {"timestamp", "level", "event"}
 
@@ -33,7 +34,7 @@ def logged_settings(settings: Settings) -> Settings:
 def test_every_line_is_a_json_object_with_required_fields(
     logged_settings: Settings, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with TestClient(create_app(settings=logged_settings)) as client:
+    with TestClient(create_app(settings=logged_settings, storage=memory_storage())) as client:
         client.get("/health")
         client.get("/nope")
 
@@ -55,7 +56,7 @@ def test_timestamp_is_utc(logged_settings: Settings, capsys: pytest.CaptureFixtu
 def test_request_record_carries_the_id_returned_to_the_caller(
     logged_settings: Settings, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with TestClient(create_app(settings=logged_settings)) as client:
+    with TestClient(create_app(settings=logged_settings, storage=memory_storage())) as client:
         response = client.get("/version")
 
     handled = [r for r in _records(capsys.readouterr().out) if r["event"] == "request_handled"]
@@ -121,7 +122,7 @@ def test_fields_bound_in_one_request_do_not_leak_into_the_next(
 def test_failed_request_is_logged_with_its_id(
     logged_settings: Settings, capsys: pytest.CaptureFixture[str], incoming: str | None
 ) -> None:
-    app = create_app(settings=logged_settings)
+    app = create_app(settings=logged_settings, storage=memory_storage())
 
     async def fails() -> None:
         raise RuntimeError("boom")
@@ -165,7 +166,7 @@ def test_database_password_does_not_reach_the_log(
         database_url="postgresql://ostatki:s3cr3t-pass@db:5432/ostatki",  # type: ignore[arg-type]
     )
 
-    with TestClient(create_app(settings=settings)) as client:
+    with TestClient(create_app(settings=settings, storage=memory_storage())) as client:
         client.get("/version")
 
     assert "s3cr3t-pass" not in capsys.readouterr().out

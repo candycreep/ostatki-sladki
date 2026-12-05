@@ -1,17 +1,20 @@
 """Values and aggregates of the booking context: invariants without I/O."""
 
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from ostatki.domain.booking import errors, rules
-from ostatki.domain.booking.ids import BakeryId, BookingId, BuyerId, OfferId
+from ostatki.domain.booking.ids import BakeryId, BookingId, BuyerId, OfferId, StaffId
 from ostatki.domain.booking.model import (
     PICKUP_CODE_ALPHABET,
     Booking,
     BookingCreated,
+    BookingStatus,
     BundleDescription,
+    Cancellation,
+    Issue,
     Offer,
     PickupCode,
     PickupWindow,
@@ -256,3 +259,155 @@ def test_offer_with_a_window_ending_now_cannot_be_published() -> None:
 def test_booking_after_cutoff_is_rejected_by_the_rule() -> None:
     with pytest.raises(errors.BookingsClosed):
         rules.require_accepting_bookings(_offer(), WINDOW.booking_cutoff)
+
+
+# --- lab 4A: state of a booking in time — FR-05, FR-06, FR-07 -------------------------
+
+STAFF = StaffId("seller-1")
+
+
+def _at(hour: int, minute: int, second: int = 0) -> datetime:
+    return START.replace(hour=hour, minute=minute, second=second)
+
+
+@pytest.mark.parametrize(
+    ("moment", "status"),
+    [((20, 29, 59), BookingStatus.CREATED), ((20, 30, 0), BookingStatus.NOT_COLLECTED)],
+    ids=["second-before-end", "at-end"],
+)
+def test_created_booking_becomes_not_collected_at_the_end_of_the_window(
+    moment: tuple[int, int, int], status: BookingStatus
+) -> None:
+    """AC-07.4: by time, without delay, without a command (ADR-0005)."""
+    assert _booking().status_at(_at(*moment)) is status
+
+
+def test_issued_and_cancelled_bookings_keep_their_state_after_the_window() -> None:
+    """AC-07.2, AC-07.3: only a created booking turns into «not collected»."""
+    issued = _booking().issue(by=STAFF, at=_at(20, 29, 50))
+    cancelled = _booking().cancel(at=_at(18, 0))
+
+    assert issued.status_at(_at(21, 0)) is BookingStatus.ISSUED
+    assert cancelled.status_at(_at(21, 0)) is BookingStatus.CANCELLED_BY_BUYER
+
+
+@pytest.mark.parametrize(
+    ("moment", "error"),
+    [
+        ((18, 59, 59), errors.PickupNotStarted),
+        ((19, 0, 0), None),
+        ((20, 29, 59), None),
+        ((20, 30, 0), errors.BookingNotCollected),
+    ],
+    ids=["second-before-start", "at-start", "second-before-end", "at-end"],
+)
+def test_bundles_are_issued_only_within_the_window(
+    moment: tuple[int, int, int], error: type[Exception] | None
+) -> None:
+    """AC-05.4: the window is half-open — issued at 19:00:00, not at 20:30:00."""
+    if error is None:
+        issued = _booking().issue(by=STAFF, at=_at(*moment))
+        assert issued.status is BookingStatus.ISSUED
+        assert issued.issued == Issue(at=_at(*moment), by=STAFF)
+    else:
+        with pytest.raises(error):
+            _booking().issue(by=STAFF, at=_at(*moment))
+
+
+def test_second_issue_names_the_moment_of_the_first() -> None:
+    """AC-05.2, AC-05.5: «Уже выдана в 19:12»."""
+    issued = _booking().issue(by=STAFF, at=_at(19, 12))
+
+    with pytest.raises(errors.AlreadyIssued) as raised:
+        issued.issue(by=StaffId("admin-1"), at=_at(19, 15))
+
+    assert raised.value.issued_at == _at(19, 12)
+
+
+@pytest.mark.parametrize(
+    ("moment", "cancelled"),
+    [((18, 59, 59), True), ((19, 0, 0), False)],
+    ids=["second-before-start", "at-start"],
+)
+def test_buyer_cancels_only_before_the_window_starts(
+    moment: tuple[int, int, int], cancelled: bool
+) -> None:
+    """AC-06.2; the answer names the moment the booking becomes «not collected»."""
+    if cancelled:
+        booking = _booking().cancel(at=_at(*moment))
+        assert booking.status is BookingStatus.CANCELLED_BY_BUYER
+        assert booking.cancellation == Cancellation(at=_at(*moment), by=BuyerId("buyer-1"))
+    else:
+        with pytest.raises(errors.CancellationTooLate) as raised:
+            _booking().cancel(at=_at(*moment))
+        assert raised.value.ends_at == WINDOW.ends_at
+
+
+@pytest.mark.parametrize(
+    "final",
+    ["issued", "cancelled", "not_collected"],
+)
+def test_booking_in_a_final_state_cannot_be_cancelled(final: str) -> None:
+    """AC-06.3."""
+    booking, moment = _booking(), _at(18, 0)
+    if final == "issued":
+        booking = booking.issue(by=STAFF, at=_at(19, 5))
+    elif final == "cancelled":
+        booking = booking.cancel(at=_at(18, 0))
+    else:
+        moment = _at(20, 30)
+
+    with pytest.raises(errors.BookingClosed):
+        booking.cancel(at=moment)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"status": BookingStatus.ISSUED},
+        {"issued": Issue(at=START, by=STAFF)},
+        {"status": BookingStatus.CANCELLED_BY_BUYER},
+        {"status": BookingStatus.NOT_COLLECTED},
+        {
+            "status": BookingStatus.CANCELLED_BY_BAKERY,
+            "cancellation": Cancellation(at=START, by=STAFF, reason=None),
+        },
+    ],
+    ids=[
+        "issued-without-issue",
+        "issue-without-state",
+        "cancelled-without-cancellation",
+        "not-collected-stored",
+        "bakery-cancellation-without-reason",
+    ],
+)
+def test_state_and_its_parts_agree(changes: dict[str, object]) -> None:
+    """И-11: the parts of a booking match its state; «not collected» is never stored."""
+    with pytest.raises(ValueError):
+        replace(_booking(), **changes)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("entered", "code"),
+    [("A7K3PQ", "A7K3PQ"), ("a7k3pq", "A7K3PQ"), (" A7K3PQ ", "A7K3PQ")],
+    ids=["upper", "lower", "spaces"],
+)
+def test_entered_code_is_read_in_upper_case(entered: str, code: str) -> None:
+    """AC-05.6: lower case letters count as upper case."""
+    assert PickupCode.from_input(entered) == PickupCode(code)
+
+
+@pytest.mark.parametrize("entered", ["A7K3P", "A7K3PQR", "A7K3P0", "A7K3P-"])
+def test_entered_code_outside_the_rules_is_rejected(entered: str) -> None:
+    """AC-05.6: six characters of the alphabet, before any search."""
+    with pytest.raises(errors.InvalidPickupCode):
+        PickupCode.from_input(entered)
+
+
+def test_released_bundles_return_to_the_offer_but_not_above_its_count() -> None:
+    """И-4 back and И-1: a cancellation returns exactly the booking's bundles."""
+    offer = _offer(4).reserve(2)
+
+    assert offer.release(2).remaining == 4
+    with pytest.raises(ValueError):
+        offer.release(3)

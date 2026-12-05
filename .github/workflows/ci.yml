@@ -125,10 +125,27 @@ jobs:
       - name: Type check
         run: uv run mypy src/ tests/ scripts/
 
-      - name: Tests (NFR-07 — no longer than 60 s, coverage at least 70 %)
+      # Images of the integration tests, pulled before the clock starts: the 60 s
+      # of NFR-07 measure the tests, not the network
+      - name: Pull the PostgreSQL image
+        run: docker pull postgres:17-alpine
+
+      - name: Tests without a database (domain, scenarios, HTTP on memory)
         run: |
-          timeout 60 uv run pytest \
-            --cov=src/ostatki --cov-report=term-missing --cov-fail-under=70
+          timeout 60 uv run pytest --cov=src/ostatki --cov-report= \
+            --ignore=tests/test_migrations.py --ignore-glob='tests/test_postgres_*'
+
+      - name: Migrations apply, roll back and apply again
+        env:
+          TESTCONTAINERS_RYUK_DISABLED: "true"  # the runner is thrown away anyway
+        run: timeout 60 uv run pytest tests/test_migrations.py --cov=src/ostatki --cov-append --cov-report=
+
+      - name: Integration tests against a real PostgreSQL (NFR-07 — at least 70 % covered)
+        env:
+          TESTCONTAINERS_RYUK_DISABLED: "true"
+        run: |
+          timeout 60 uv run pytest tests/test_postgres_*.py \
+            --cov=src/ostatki --cov-append --cov-report=term-missing --cov-fail-under=70
 
   image:
     name: Docker image builds
@@ -150,18 +167,19 @@ jobs:
             exit 1
           fi
 
-      - name: Container answers /health and reports its version
+      - name: The whole system starts from compose.yaml, migrations first
         run: |
-          # The service does not connect to the database yet (lab 4A):
-          # a placeholder address is enough for the settings check.
-          docker run -d --name probe \
-            -e DATABASE_URL=postgresql://b:b@localhost:5432/b \
-            -e ENVIRONMENT=production \
-            -p 8080:8080 ostatki:ci
-          for i in $(seq 1 20); do
+          # The service creates its pool at start-up: without a database it does not
+          # start. The one-off service `migrate` applies the schema before it.
+          ENVIRONMENT=production docker compose up -d --build
+          for i in $(seq 1 30); do
             curl -fsS http://localhost:8080/health && break || sleep 1
           done
           curl -fsS http://localhost:8080/health
+          [ "$(docker compose ps -a --format '{{.State}} {{.ExitCode}}' migrate)" = "exited 0" ]
+
+      - name: Container answers /health and reports its version
+        run: |
           version=$(curl -fsS http://localhost:8080/version | python3 -c "import sys,json; print(json.load(sys.stdin)['version'])")
           echo "version: $version, expected: $APP_VERSION"
           [ "$version" = "$APP_VERSION" ]
@@ -169,14 +187,38 @@ jobs:
       - name: Container log is JSON, without e-mail addresses (NFR-05)
         run: |
           curl -fsS -H "X-Request-Id: ci-probe" http://localhost:8080/version > /dev/null
-          docker logs probe > container.log 2>&1
+          docker compose logs --no-log-prefix api > container.log 2>&1
           python3 -c "import json; [json.loads(l) for l in open('container.log') if l.strip()]; print('all lines parse')"
           grep -q '"request_id": "ci-probe"' container.log
           if grep -nE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' container.log; then
             echo "В журнале адрес почты"
             exit 1
           fi
-          docker rm -f probe
+
+      - name: Two bookings of the last bundle at once give 201 and 409 (NFR-04)
+        run: |
+          for f in seeds/*.sql; do docker compose exec -T db psql -q -U ostatki -d ostatki < "$f"; done
+          day=$(TZ=Asia/Omsk date -d tomorrow +%Y-%m-%d)
+          offer=$(curl -fsS -X POST http://localhost:8080/bakeries/b0000000-0000-4000-8000-000000000001/offers \
+            -H 'Content-Type: application/json' \
+            -d "{\"title\":\"Набор\",\"contents\":\"хлеб\",\"regular_price_kopecks\":36000,\"reduced_price_kopecks\":15000,\"bundle_count\":1,\"pickup_starts_at\":\"${day}T19:00:00+06:00\",\"pickup_ends_at\":\"${day}T20:30:00+06:00\"}" \
+            | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])")
+          for buyer in 1 2; do
+            curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:8080/bookings \
+              -H 'Content-Type: application/json' \
+              -d "{\"offer_id\":\"$offer\",\"buyer_id\":\"a0000000-0000-4000-8000-00000000000$buyer\",\"bundle_count\":1}" &
+          done > codes.txt
+          wait
+          sort codes.txt | tr '\n' ' '
+          [ "$(sort codes.txt | tr '\n' ' ')" = "201 409 " ]
+
+      - name: Bookings survive a restart (NFR-06)
+        run: |
+          docker compose restart api
+          for i in $(seq 1 30); do curl -fsS http://localhost:8080/health && break || sleep 1; done
+          count=$(docker compose exec -T db psql -tA -U ostatki -d ostatki -c "select count(*) from bookings")
+          [ "$count" = "1" ]
+          docker compose down -v
 
       - name: Compose starts PostgreSQL, preserves data and keeps liveness independent
         env:
@@ -209,6 +251,14 @@ jobs:
           if grep -rnE "fastapi|starlette|pydantic|sqlalchemy|asyncpg|httpx|aio_pika" \
                src/ostatki/domain src/ostatki/services src/ostatki/ports; then
             echo "Предметная область, сценарии и порты не должны зависеть от каркаса и драйверов"
+            exit 1
+          fi
+
+      - name: Query data is passed only as parameters (no SQL built from strings)
+        run: |
+          if grep -rnE 'f"""|f"[^"]*(SELECT|INSERT|UPDATE|DELETE|WHERE)|\.format\(|%\s*\(' \
+               src/ostatki/adapters/postgres; then
+            echo "Данные в запрос передаются только параметрами \$1, \$2"
             exit 1
           fi
 

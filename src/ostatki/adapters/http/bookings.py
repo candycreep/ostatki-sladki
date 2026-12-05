@@ -79,6 +79,8 @@ _INVALID_INPUT: dict[type[errors.DomainError], tuple[str, str]] = {
         "bundle_count",
         f"Не больше {MAX_BUNDLES_PER_BOOKING} наборов в одной брони",
     ),
+    # Until sign-in (lab 4B, debt Д-4) the buyer comes in the body and may be unknown
+    errors.UnknownBuyer: ("buyer_id", "Покупатель не найден"),
 }
 
 
@@ -203,7 +205,7 @@ async def publish_offer(
             pickup_starts_at=_moment(body.pickup_starts_at),
             pickup_ends_at=_moment(body.pickup_ends_at),
         )
-        offer = service.publish(request)
+        offer = await service.publish(request)
     except errors.DomainError as error:
         raise _http_error(error) from error
     return OfferResponse.of(offer)
@@ -214,7 +216,7 @@ async def get_offer(
     offer_id: str,
     service: Annotated[OfferService, Depends(get_offer_service)],
 ) -> OfferResponse:
-    offer = service.get(OfferId(offer_id))
+    offer = await service.get(OfferId(offer_id))
     if offer is None:
         raise _http_error(errors.OfferNotFound(OfferId(offer_id)))
     return OfferResponse.of(offer)
@@ -230,7 +232,7 @@ async def create_booking(
     # requests cannot interleave. A plain `def` handler would run in a thread pool and lose
     # that. With a database the guarantee moves to a transaction (NFR-04, lab 4A).
     try:
-        booking = service.create(
+        booking = await service.create(
             BookingRequest(
                 offer_id=OfferId(body.offer_id),
                 buyer_id=BuyerId(body.buyer_id),
@@ -260,6 +262,8 @@ def _http_error(error: errors.DomainError) -> HTTPException:
     match error:
         case errors.OfferNotFound():
             return HTTPException(404, {"message": "Предложение не найдено"})
+        case errors.UnknownBakery():
+            return HTTPException(404, {"message": "Пекарня не найдена"})
         case errors.ActiveBookingExists(booking_id=booking_id):
             return HTTPException(
                 409,

@@ -12,11 +12,11 @@ from ostatki.logging import configure_logging
 ENDS = datetime(2030, 10, 14, 20, 30, tzinfo=timezone(timedelta(hours=6)))
 
 
-def test_booking_created_becomes_one_json_record_with_ids_only() -> None:
+async def test_booking_created_becomes_one_json_record_with_ids_only() -> None:
     stream = io.StringIO()
     configure_logging("info", "production", stream=stream)
 
-    LoggingBookingEvents().booking_created(
+    await LoggingBookingEvents().booking_created(
         BookingCreated(
             booking_id=BookingId("b-1"),
             offer_id=OfferId("o-1"),

@@ -6,9 +6,24 @@ method would leave tests green while the code no longer works.
 
 from collections.abc import Iterable
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
+from ostatki.adapters.in_memory import InMemoryPickupPoints
+from ostatki.adapters.storage import MemoryStorage
+from ostatki.domain.booking.ids import BakeryId
 from ostatki.domain.booking.model import BookingCreated, PickupCode
 from ostatki.services.admission import BookingAttempt
+
+OMSK_ZONE = ZoneInfo("Asia/Omsk")
+# Bakeries the tests publish for: their pickup points are in Omsk
+TEST_BAKERIES = ("kolosok", "khlebnitsa")
+
+
+def memory_storage() -> MemoryStorage:
+    """Fake storage with the test bakeries located: HTTP tests need no database."""
+    return MemoryStorage(
+        points=InMemoryPickupPoints({BakeryId(bakery): OMSK_ZONE for bakery in TEST_BAKERIES})
+    )
 
 
 class FixedClock:
@@ -48,7 +63,7 @@ class SpyBookingEvents:
     def __init__(self) -> None:
         self.created: list[BookingCreated] = []
 
-    def booking_created(self, event: BookingCreated) -> None:
+    async def booking_created(self, event: BookingCreated) -> None:
         self.created.append(event)
 
 
@@ -58,5 +73,5 @@ class RejectingRule:
     def __init__(self, error: Exception) -> None:
         self._error = error
 
-    def check(self, attempt: BookingAttempt) -> None:
+    async def check(self, attempt: BookingAttempt) -> None:
         raise self._error

@@ -50,22 +50,43 @@
 ```bash
 uv sync                          # окружение и зависимости строго по uv.lock
 cp .env.example .env             # локальная конфигурация; .env в репозиторий не попадает
-docker compose up -d db          # только база данных (порт наружу — см. ниже)
+docker compose -f compose.yaml -f compose.local.yaml up -d db   # база, открытая этой машине на 55432
+uv run alembic upgrade head      # схема — только миграциями
+docker compose exec -T db psql -U ostatki -d ostatki < seeds/01_bakeries.sql
+docker compose exec -T db psql -U ostatki -d ostatki < seeds/02_accounts.sql
 uv run python -m ostatki         # сервис на http://localhost:8080
 ```
 
 Проверка: `curl -i http://localhost:8080/health` → `200` и `{"status":"ok"}`. Описание API — `http://localhost:8080/docs`.
 
-Порт базы в `compose.yaml` наружу не публикуется: в контейнерах сервис ходит к ней по имени `db`. Чтобы сервис, запущенный на хосте, достучался до базы на `localhost:5432`, раскомментируйте `ports` у службы `db`. До ЛР 4А сервис к базе не подключается, адрес только проверяется на вид.
+Порт базы в `compose.yaml` наружу не публикуется: в контейнерах сервис ходит к ней по имени `db`. Дополнение `compose.local.yaml` открывает её только этой машине и на порту 55432 — `5432` на машине разработчика часто занят своим PostgreSQL. Сервис создаёт пул соединений при старте: без доступной базы он не запускается и пишет об этом в журнал.
 
 ### Полностью в контейнерах
 
 ```bash
 cp .env.example .env             # если ещё не создан: Compose берёт из него LOG_LEVEL, ENVIRONMENT, APP_VERSION
-docker compose up -d --build     # сервис и PostgreSQL; сервис ждёт готовности базы
+docker compose up -d --build     # база, затем миграции (служба migrate), затем сервис
+docker compose exec -T db psql -U ostatki -d ostatki < seeds/01_bakeries.sql
+docker compose exec -T db psql -U ostatki -d ostatki < seeds/02_accounts.sql
 curl -s http://localhost:8080/health
 curl -s http://localhost:8080/version
 ```
+
+Данные для разработки — две пекарни с точками выдачи в Омске, два покупателя и сотрудники — загружаются повторно без ошибок (`ON CONFLICT DO NOTHING`). Идентификаторы постоянные, на них ссылаются примеры.
+
+### Миграции
+
+Схема базы меняется **только** миграциями: [`migrations/versions/`](migrations/versions/), SQL руками (`ADR-0006`). Руками в базе схему не правят — расхождение всплывёт у другого участника или в конвейере.
+
+```bash
+uv run alembic upgrade head      # применить все
+uv run alembic downgrade -1      # откатить одну
+uv run alembic current           # текущая версия
+uv run alembic history           # цепочка версий
+uv run alembic revision -m "что меняется"   # новая миграция по шаблону: SQL пишется руками
+```
+
+Адрес базы — из `DATABASE_URL`, как у сервиса; в `alembic.ini` его нет. Миграцию, уже слитую в `develop`, не переписывают — изменение делается новой миграцией. Расхождения схемы с моделью ЛР 2Г, планы запросов и приём «расширяй-затем-сжимай» — в [`docs/architecture/data-notes.md`](docs/architecture/data-notes.md).
 
 Версия в образе — из аргумента сборки. Чтобы `/version` показывал метку Git: `APP_VERSION=$(git describe --tags --always) docker compose up -d --build`.
 
@@ -76,9 +97,12 @@ curl -s http://localhost:8080/version
 ```bash
 uv run pytest                                               # весь набор
 uv run pytest --cov=src/ostatki --cov-report=term-missing   # с покрытием; порог в конвейере — 70 %
+uv run pytest --ignore=tests/test_migrations.py --ignore-glob='tests/test_postgres_*'   # без базы и без Docker
 ```
 
-Тесты не читают ни переменные окружения машины, ни ваш `.env`: каждый идёт в пустом временном каталоге с явными настройками (`tests/conftest.py`). База данных и сеть для тестов не нужны.
+Тесты не читают ни переменные окружения машины, ни ваш `.env`: каждый идёт в пустом временном каталоге с явными настройками (`tests/conftest.py`).
+
+Два слоя тестов. Предметная логика, сценарии и HTTP идут на хранилище в памяти, без базы, за доли секунды. Интеграционные тесты (`tests/test_postgres_*.py`, `tests/test_migrations.py`) поднимают PostgreSQL 17 в контейнере через Testcontainers — нужен работающий Docker. Контейнер один на весь прогон, миграции применяются один раз, изоляция между тестами хранилища — откатом транзакции.
 
 ### Проверки качества
 
@@ -126,7 +150,11 @@ docker compose logs --no-log-prefix api | grep '"request_id": "<id из заго
 ├── .python-version          # версия Python проекта
 ├── .env.example             # перечень переменных окружения с пояснениями
 ├── Dockerfile               # образ сервиса
-├── compose.yaml             # сервис и PostgreSQL одной командой
+├── compose.yaml             # сервис, миграции и PostgreSQL одной командой
+├── compose.local.yaml       # открыть базу этой машине для запуска сервиса на хосте
+├── alembic.ini              # настройка Alembic; адрес базы — из DATABASE_URL
+├── migrations/              # миграции схемы, SQL руками
+├── seeds/                   # данные для разработки, загружаются повторно без ошибок
 ├── src/ostatki/             # код сервиса API
 │   ├── __main__.py          # точка входа: python -m ostatki
 │   ├── app.py               # сборка приложения FastAPI
