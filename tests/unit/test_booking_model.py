@@ -282,15 +282,6 @@ def test_created_booking_becomes_not_collected_at_the_end_of_the_window(
     assert _booking().status_at(_at(*moment)) is status
 
 
-def test_issued_and_cancelled_bookings_keep_their_state_after_the_window() -> None:
-    """AC-07.2, AC-07.3: only a created booking turns into «not collected»."""
-    issued = _booking().issue(by=STAFF, at=_at(20, 29, 50))
-    cancelled = _booking().cancel(at=_at(18, 0))
-
-    assert issued.status_at(_at(21, 0)) is BookingStatus.ISSUED
-    assert cancelled.status_at(_at(21, 0)) is BookingStatus.CANCELLED_BY_BUYER
-
-
 @pytest.mark.parametrize(
     ("moment", "error"),
     [
@@ -343,22 +334,87 @@ def test_buyer_cancels_only_before_the_window_starts(
         assert raised.value.ends_at == WINDOW.ends_at
 
 
-@pytest.mark.parametrize(
-    "final",
-    ["issued", "cancelled", "not_collected"],
-)
-def test_booking_in_a_final_state_cannot_be_cancelled(final: str) -> None:
-    """AC-06.3."""
-    booking, moment = _booking(), _at(18, 0)
-    if final == "issued":
-        booking = booking.issue(by=STAFF, at=_at(19, 5))
-    elif final == "cancelled":
-        booking = booking.cancel(at=_at(18, 0))
-    else:
-        moment = _at(20, 30)
+# --- State transitions, the allowed and the forbidden (docs/testing/test-design.md § 4) ---
+#
+# Four stored states and one read state; two commands and the passing of time.
+# Forbidden transitions outnumber the allowed ones and are what corrupts data:
+# a booking «cancelled» after its issue would return bundles that left the shop.
 
-    with pytest.raises(errors.BookingClosed):
-        booking.cancel(at=moment)
+
+def _in_state(state: str) -> Booking:
+    booking = _booking()
+    if state == "issued":
+        return booking.issue(by=STAFF, at=_at(19, 5))
+    if state == "cancelled_by_buyer":
+        return booking.cancel(at=_at(18, 0))
+    if state == "cancelled_by_bakery":
+        return replace(
+            booking,
+            status=BookingStatus.CANCELLED_BY_BAKERY,
+            cancellation=Cancellation(at=_at(18, 0), by=STAFF, reason="печь сломалась"),
+        )
+    return booking  # created; «not_collected» is the created one read after the window
+
+
+@pytest.mark.parametrize(
+    ("state", "command", "moment", "expected"),
+    [
+        ("created", "cancel", (18, 0), BookingStatus.CANCELLED_BY_BUYER),
+        ("created", "issue", (19, 5), BookingStatus.ISSUED),
+        ("created", "issue", (18, 59), errors.PickupNotStarted),
+        ("created", "cancel", (19, 5), errors.CancellationTooLate),
+        ("issued", "issue", (19, 10), errors.AlreadyIssued),
+        ("issued", "cancel", (18, 0), errors.BookingClosed),
+        ("cancelled_by_buyer", "issue", (19, 5), errors.BookingClosed),
+        ("cancelled_by_buyer", "cancel", (18, 0), errors.BookingClosed),
+        ("cancelled_by_bakery", "issue", (19, 5), errors.BookingClosed),
+        ("cancelled_by_bakery", "cancel", (18, 0), errors.BookingClosed),
+        ("created", "issue", (20, 30), errors.BookingNotCollected),
+        ("created", "cancel", (20, 30), errors.BookingClosed),
+    ],
+    ids=[
+        "created-to-cancelled",
+        "created-to-issued",
+        "created-issue-before-window",
+        "created-cancel-after-start",
+        "issued-to-issued",
+        "issued-to-cancelled",
+        "cancelled-to-issued",
+        "cancelled-to-cancelled",
+        "bakery-cancelled-to-issued",
+        "bakery-cancelled-to-cancelled",
+        "not-collected-to-issued",
+        "not-collected-to-cancelled",
+    ],
+)
+def test_state_transitions(
+    state: str,
+    command: str,
+    moment: tuple[int, int],
+    expected: BookingStatus | type[Exception],
+) -> None:
+    """AC-05.1…AC-05.4, AC-06.1…AC-06.3, AC-07.3. A refused command changes nothing:
+    the aggregate is immutable, so the old object is the whole proof."""
+    booking = _in_state(state)
+
+    def act() -> Booking:
+        if command == "issue":
+            return booking.issue(by=STAFF, at=_at(*moment))
+        return booking.cancel(at=_at(*moment))
+
+    if isinstance(expected, BookingStatus):
+        assert act().status is expected
+    else:
+        with pytest.raises(expected):
+            act()
+
+
+def test_bookings_closed_by_a_command_keep_their_state_after_the_window() -> None:
+    """AC-07.2, AC-07.3: only a created booking becomes «not collected»; the time does
+    not move issued and cancelled ones (the bakery's cancellation included)."""
+    after = _at(20, 30)
+    for state in ("issued", "cancelled_by_buyer", "cancelled_by_bakery"):
+        assert _in_state(state).status_at(after) is BookingStatus(state)
 
 
 @pytest.mark.parametrize(

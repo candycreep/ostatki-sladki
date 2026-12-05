@@ -159,3 +159,87 @@ async def test_moment_without_a_zone_is_rejected_not_guessed() -> None:
         await _service(START.replace(hour=12)).publish(
             _request(pickup_starts_at=naive, pickup_ends_at=naive + timedelta(hours=1)), ADMIN
         )
+
+
+# --- AC-01.5 by pairwise coverage (docs/testing/test-design.md § 5) -----------------------
+#
+# Four fields, each valid or broken in its own ways: 3 * 3 * 3 * 4 = 108 combinations.
+# The rule «every broken field is named» is about how errors meet, so every pair of
+# values is met at least once: 12 rows, the least possible (4 window values * 3).
+
+_TEXT = {
+    "ok": ({}, None),
+    "blank-title": ({"title": "  "}, errors.BlankTitle),
+    "blank-contents": ({"contents": ""}, errors.BlankContents),
+}
+_PRICE = {
+    "ok": ({}, None),
+    "equal": ({"reduced_price_kopecks": 36000}, errors.ReducedPriceNotBelowRegular),
+    "zero": ({"reduced_price_kopecks": 0}, errors.NonPositivePrice),
+}
+_COUNT = {
+    "ok": ({}, None),
+    "zero": ({"bundle_count": 0}, errors.OfferBundleCountOutOfRange),
+    "fifty-one": ({"bundle_count": 51}, errors.OfferBundleCountOutOfRange),
+}
+_WINDOW = {
+    "ok": ({}, None),
+    "ten-minutes": (
+        {"pickup_ends_at": START + timedelta(minutes=10)},
+        errors.PickupWindowLengthOutOfRange,
+    ),
+    "over-midnight": (
+        {
+            "pickup_starts_at": START.replace(hour=23),
+            "pickup_ends_at": START.replace(hour=23) + timedelta(minutes=90),
+        },
+        errors.PickupWindowSpansTwoDays,
+    ),
+    "ended": (
+        {"pickup_starts_at": START - timedelta(days=1), "pickup_ends_at": END - timedelta(days=1)},
+        errors.PickupWindowEnded,
+    ),
+}
+_PAIRWISE = [
+    ("ok", "ok", "ok", "ok"),
+    ("ok", "equal", "zero", "ten-minutes"),
+    ("ok", "zero", "fifty-one", "over-midnight"),
+    ("blank-title", "ok", "zero", "over-midnight"),
+    ("blank-title", "equal", "ok", "ended"),
+    ("blank-contents", "ok", "fifty-one", "ten-minutes"),
+    ("blank-contents", "zero", "zero", "ok"),
+    ("blank-title", "equal", "fifty-one", "ok"),
+    ("blank-title", "zero", "ok", "ten-minutes"),
+    ("blank-contents", "equal", "ok", "over-midnight"),
+    ("ok", "ok", "zero", "ended"),
+    ("blank-contents", "zero", "fifty-one", "ended"),
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "price", "count", "window"), _PAIRWISE, ids=["-".join(r) for r in _PAIRWISE]
+)
+async def test_every_broken_field_is_named_pairwise(
+    text: str, price: str, count: str, window: str
+) -> None:
+    """AC-01.5: the answer names exactly the broken fields, whatever they meet with."""
+    changes: dict[str, object] = {}
+    expected: set[type[Exception]] = set()
+    for table, value in ((_TEXT, text), (_PRICE, price), (_COUNT, count), (_WINDOW, window)):
+        fields, error = table[value]
+        changes.update(fields)
+        if error is not None:
+            expected.add(error)
+    offers = InMemoryOfferRepository()
+    service = _service(START.replace(hour=18, minute=10), offers)
+
+    if not expected:
+        assert (await service.publish(_request(**changes), ADMIN)).remaining == 6
+        return
+    with pytest.raises(errors.InvalidOffer) as raised:
+        await service.publish(_request(**changes), ADMIN)
+
+    problems = getattr(raised.value, "problems", (raised.value,))
+    assert {type(p) for p in problems} == expected
+    assert len(problems) == len(expected)
+    assert await offers.get(OfferId("id-1")) is None

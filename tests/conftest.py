@@ -135,8 +135,22 @@ async def connection(pool: "asyncpg.Pool") -> AsyncIterator["Connection"]:
             await transaction.rollback()
 
 
+@pytest_asyncio.fixture(loop_scope="session")
+async def empty_catalog(pool: "asyncpg.Pool") -> None:
+    """A test through the API starts with no offers and no bookings.
+
+    API tests commit: the service has its own pool, a test cannot roll it back.
+    Without this, lists gathered what earlier tests left — the nearby list is cut
+    at 50 offers, and a repeated run lost the new offer behind older ones at the
+    same distance (docs/testing/flaky.md). Bakeries and accounts of the seeds stay.
+    """
+    await pool.execute("TRUNCATE booking_status_changes, bookings, offers, idempotency_keys")
+
+
 @pytest.fixture
-def database_settings(settings: Settings, migrated_database_url: str, pool: object) -> Settings:
+def database_settings(
+    settings: Settings, migrated_database_url: str, pool: object, empty_catalog: None
+) -> Settings:
     """The service on the test database; `pool` has loaded the seeds."""
     return settings.model_copy(update={"database_url": migrated_database_url})
 
