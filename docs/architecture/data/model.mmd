@@ -75,11 +75,18 @@ erDiagram
         text status "created, issued, cancelled_by_buyer, cancelled_by_bakery"
         timestamptz created_at
         timestamptz issued_at
-        uuid issued_by FK "сотрудник, выдавший набор"
         timestamptz cancelled_at
-        uuid cancelled_by FK "кто отменил"
-        text cancel_reason "обязательна при cancelled_by_bakery"
         timestamptz reminder_sent_at "v1.1, напоминание не дублируется"
+    }
+
+    BOOKING_STATUS_CHANGES {
+        uuid id PK
+        uuid booking_id FK, UK "бронь меняет состояние один раз, И-7"
+        text from_status "всегда created"
+        text to_status "issued, cancelled_by_buyer, cancelled_by_bakery"
+        uuid changed_by FK "кто выдал или отменил; ЛР 4А вместо issued_by, cancelled_by"
+        text reason "обязательна при cancelled_by_bakery"
+        timestamptz changed_at
     }
 
     MAX_LINKS {
@@ -104,8 +111,8 @@ erDiagram
     OFFERS ||--o{ BOOKINGS : "резервируется"
     BAKERIES ||--o{ BOOKINGS : "принимает"
     ACCOUNTS ||--o{ BOOKINGS : "бронирует"
-    ACCOUNTS |o--o{ BOOKINGS : "выдал"
-    ACCOUNTS |o--o{ BOOKINGS : "отменил"
+    BOOKINGS ||--o| BOOKING_STATUS_CHANGES : "завершена"
+    ACCOUNTS |o--o{ BOOKING_STATUS_CHANGES : "выдал или отменил"
     ACCOUNTS ||--o| MAX_LINKS : "подключил бот"
     ACCOUNTS ||--o{ SUBSCRIPTIONS : "подписан"
     BAKERIES ||--o{ SUBSCRIPTIONS : "имеет подписчиков"

@@ -147,3 +147,57 @@ _BOOKINGS_BEFORE_0004 = """
        'DDDDDD', 'cancelled_by_bakery', now(), NULL, NULL, now(),
        'a0000000-0000-4000-8000-000000000011', 'Печь сломалась');
 """
+
+
+def test_contraction_rollback_brings_authors_and_reasons_back(empty_database_url: str) -> None:
+    """Rolling back 0005 restores the columns and fills them from the changes."""
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "0003")
+
+    async def scenario() -> list[tuple[str, str | None, str | None, str | None]]:
+        connection = await asyncpg.connect(empty_database_url)
+        try:
+            for seed in sorted((ROOT / "seeds").glob("*.sql")):
+                await connection.execute(seed.read_text(encoding="utf-8"))
+            await connection.execute(_BOOKINGS_BEFORE_0004)
+            await asyncio.to_thread(command.upgrade, config, "head")
+            await asyncio.to_thread(command.downgrade, config, "0004")
+            rows = await connection.fetch(
+                "SELECT status, issued_by::text AS issued_by, cancelled_by::text AS cancelled_by,"
+                "       cancel_reason FROM bookings WHERE status <> 'created' ORDER BY status"
+            )
+            return [
+                (r["status"], r["issued_by"], r["cancelled_by"], r["cancel_reason"]) for r in rows
+            ]
+        finally:
+            await connection.close()
+
+    assert asyncio.run(scenario()) == [
+        ("cancelled_by_bakery", None, "a0000000-0000-4000-8000-000000000011", "Печь сломалась"),
+        ("cancelled_by_buyer", None, "a0000000-0000-4000-8000-000000000001", None),
+        ("issued", "a0000000-0000-4000-8000-000000000012", None, None),
+    ]
+
+
+def test_contract_removes_only_the_three_legacy_columns(empty_database_url: str) -> None:
+    config = alembic_config(empty_database_url)
+
+    async def booking_columns() -> set[str]:
+        conn = await asyncpg.connect(empty_database_url)
+        try:
+            rows = await conn.fetch(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'bookings'"
+            )
+            return {row["column_name"] for row in rows}
+        finally:
+            await conn.close()
+
+    command.upgrade(config, "0004")
+    before = asyncio.run(booking_columns())
+    legacy = {"issued_by", "cancelled_by", "cancel_reason"}
+    assert legacy <= before
+    command.upgrade(config, "0005")
+    assert asyncio.run(booking_columns()) == before - legacy
+    command.downgrade(config, "0004")
+    assert asyncio.run(booking_columns()) == before
