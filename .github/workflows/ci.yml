@@ -4,6 +4,10 @@ on:
   push:
     branches: [main, develop]
   pull_request:
+  # Threshold 8, the mutation score, runs weekly: tens of minutes, not for every push
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
 
 jobs:
   requirements:
@@ -130,22 +134,90 @@ jobs:
       - name: Pull the PostgreSQL image
         run: docker pull postgres:17-alpine
 
-      - name: Tests without a database (domain, scenarios, HTTP on memory)
+      # Threshold 1. Measured on the fast run: on the whole suite the integration
+      # tests would cover what the unit tests miss, and the gap would not show
+      - name: Fast tests, branch coverage at least 70 % (docs/testing/strategy.md)
         run: |
-          timeout 60 uv run pytest --cov=src/ostatki --cov-report= \
-            --ignore=tests/integration/test_migrations.py --ignore-glob='tests/integration/test_postgres_*'
+          uv run pytest tests/unit --cov=src/ostatki --cov-branch \
+            --cov-report=term-missing:skip-covered --cov-fail-under=70
 
-      - name: Migrations apply, roll back and apply again
+      # Thresholds 2 and 4: every test green, the whole run within NFR-07. The image is
+      # pulled above, before the clock starts: the 60 s measure the tests, not the network
+      - name: Whole suite within 60 s, at least 70 % covered (NFR-07)
         env:
           TESTCONTAINERS_RYUK_DISABLED: "true"  # the runner is thrown away anyway
-        run: timeout 60 uv run pytest tests/integration/test_migrations.py --cov=src/ostatki --cov-append --cov-report=
-
-      - name: Integration tests against a real PostgreSQL (NFR-07 — at least 70 % covered)
-        env:
-          TESTCONTAINERS_RYUK_DISABLED: "true"
         run: |
-          timeout 60 uv run pytest tests/integration/test_postgres_*.py \
-            --cov=src/ostatki --cov-append --cov-report=term-missing --cov-fail-under=70
+          start=$(date +%s)
+          uv run pytest tests/unit tests/integration tests/contract \
+            --cov=src/ostatki --cov-branch --cov-report= --cov-fail-under=70
+          elapsed=$(( $(date +%s) - start ))
+          echo "Run time: ${elapsed} s"
+          if [ "$elapsed" -gt 60 ]; then
+            echo "NFR-07 violated: the run must not exceed 60 s"
+            exit 1
+          fi
+
+      # Rule check 2: the suite passes in any order (pytest-randomly shuffles every run;
+      # here three runs, three orders). A failure is fixed by its cause, never retried
+      - name: Unit tests in random order, three times (docs/testing/flaky.md)
+        run: uv run pytest tests/unit -p randomly --count=3
+
+  quality:
+    name: Quality gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # secrets are searched in the whole history
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python and dependencies
+        run: uv sync --frozen
+
+      # Threshold 5: no known vulnerability in the dependencies (the project itself is
+      # not on PyPI: --skip-editable). --strict: a package that cannot be audited fails
+      - name: Dependency vulnerabilities
+        run: uv run pip-audit --strict --skip-editable
+
+      # Threshold 6: a secret committed once stays in the history after its removal
+      - name: Secrets in the whole history
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 \
+            git /repo --config /repo/.gitleaks.toml --redact --verbose
+
+      # Rule check 1: a Must requirement with code has a check; every file and test the
+      # matrix names exists
+      - name: Must requirements are verified, the matrix names what exists
+        run: uv run python scripts/check_traceability.py
+
+  # Threshold 8: mutation score of the domain, weekly or on «[mutation]» in the commit
+  mutation:
+    name: Mutation score of the domain
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mutation]')
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python and dependencies
+        run: uv sync --frozen
+
+      - name: Mutation testing of src/ostatki/domain, at least 70 %
+        run: |
+          # mutmut 2.x, pinned in pyproject.toml (>=2.4,<3); settings in [tool.mutmut]
+          # and mutmut_config.py. The run exits non-zero when mutants survive: the
+          # score script decides
+          uv run mutmut run --CI || true
+          uv run mutmut results || true
+          uv run python scripts/mutation_score.py 70
 
   image:
     name: Docker image builds
@@ -195,37 +267,36 @@ jobs:
             exit 1
           fi
 
-      - name: Two bookings of the last bundle at once give 201 and 409 (NFR-04)
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python and dependencies
+        run: uv sync --frozen
+
+      # The end-to-end level of docs/testing/strategy.md: the parts put together —
+      # the main path, and two bookings of the last bundle through the network (NFR-04)
+      - name: End-to-end tests against the started system
+        env:
+          E2E_BASE_URL: http://localhost:8080
+          E2E_EXPECTED_VERSION: ${{ env.APP_VERSION }}
         run: |
           for f in seeds/*.sql; do docker compose exec -T db psql -q -U ostatki -d ostatki < "$f"; done
-          token() {
-            curl -fsS -X POST http://localhost:8080/v1/auth/tokens -H 'Content-Type: application/json' \
-              -d "{\"email\":\"$1\",\"password\":\"$2\"}" \
-              | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])"
-          }
-          admin=$(token admin@kolosok.example.com kolosok-admin-dev-password)
-          buyer1=$(token buyer1@example.com buyer1-dev-password)
-          buyer2=$(token buyer2@example.com buyer2-dev-password)
-          day=$(TZ=Asia/Omsk date -d tomorrow +%Y-%m-%d)
-          offer=$(curl -fsS -X POST http://localhost:8080/v1/bakeries/b0000000-0000-4000-8000-000000000001/offers \
-            -H 'Content-Type: application/json' -H "Authorization: Bearer $admin" \
-            -d "{\"title\":\"Набор\",\"contents\":\"хлеб\",\"regular_price_kopecks\":36000,\"reduced_price_kopecks\":15000,\"bundle_count\":1,\"pickup_starts_at\":\"${day}T19:00:00+06:00\",\"pickup_ends_at\":\"${day}T20:30:00+06:00\"}" \
-            | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])")
-          for buyer in "$buyer1" "$buyer2"; do
-            curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:8080/v1/bookings \
-              -H 'Content-Type: application/json' -H "Authorization: Bearer $buyer" \
-              -d "{\"offer_id\":\"$offer\",\"bundle_count\":1}" &
-          done > codes.txt
-          wait
-          sort codes.txt | tr '\n' ' '
-          [ "$(sort codes.txt | tr '\n' ' ')" = "201 409 " ]
+          uv run pytest tests/e2e -p no:randomly -v
 
-      - name: Bookings survive a restart (NFR-06)
+      - name: Bookings survive a restart, ready within 30 s (NFR-06)
         run: |
+          count() { docker compose exec -T db psql -tA -U ostatki -d ostatki -c "select count(*) from bookings"; }
+          before=$(count)
+          start=$(date +%s)
           docker compose restart api
           for i in $(seq 1 30); do curl -fsS http://localhost:8080/health && break || sleep 1; done
-          count=$(docker compose exec -T db psql -tA -U ostatki -d ostatki -c "select count(*) from bookings")
-          [ "$count" = "1" ]
+          ready=$(( $(date +%s) - start ))
+          echo "ready in ${ready} s, bookings: ${before} before, $(count) after"
+          # /health answers only after start-up, and start-up opens the pool to the database
+          [ "$ready" -le 30 ]
+          [ "$(count)" = "$before" ] && [ "$before" -ge 2 ]
           docker compose down -v
 
       - name: Compose starts PostgreSQL, preserves data and keeps liveness independent

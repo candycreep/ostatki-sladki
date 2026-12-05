@@ -1,6 +1,6 @@
 """Values and aggregates of the booking context: invariants without I/O."""
 
-from dataclasses import fields, replace
+from dataclasses import FrozenInstanceError, fields, replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
@@ -16,6 +16,7 @@ from ostatki.domain.booking.model import (
     Cancellation,
     Issue,
     Offer,
+    OfferStatus,
     PickupCode,
     PickupWindow,
     Price,
@@ -44,8 +45,17 @@ def _offer(bundle_count: int = 4) -> Offer:
 
 @pytest.mark.parametrize(
     ("minutes", "valid"),
-    [(14, False), (15, True), (240, True), (241, False), (0, False), (-30, False)],
-    ids=["14-min", "15-min", "4-hours", "4-hours-1-min", "empty", "reversed"],
+    [
+        (14, False),
+        (15, True),
+        (16, True),
+        (239, True),
+        (240, True),
+        (241, False),
+        (0, False),
+        (-30, False),
+    ],
+    ids=["14-min", "15-min", "16-min", "3-59", "4-hours", "4-hours-1-min", "empty", "reversed"],
 )
 def test_window_length_is_from_15_minutes_to_4_hours(minutes: int, valid: bool) -> None:
     ends = START + timedelta(minutes=minutes)
@@ -70,9 +80,20 @@ def test_local_day_is_the_day_of_the_pickup_point() -> None:
     assert PickupWindow(START, (START + timedelta(minutes=90)).astimezone(UTC))
 
 
-def test_window_needs_a_time_zone() -> None:
+@pytest.mark.parametrize("naive", ["start", "end", "both"])
+def test_window_needs_a_time_zone(naive: str) -> None:
+    """Either moment without a zone is refused — by the window and by its conversion to
+    the point's zone, which would otherwise read it as the server's local time."""
+    starts, ends = WINDOW.starts_at, WINDOW.ends_at
+    if naive in ("start", "both"):
+        starts = starts.replace(tzinfo=None)
+    if naive in ("end", "both"):
+        ends = ends.replace(tzinfo=None)
+
     with pytest.raises(errors.PickupWindowWithoutTimeZone):
-        PickupWindow(START.replace(tzinfo=None), WINDOW.ends_at)
+        PickupWindow(starts, ends)
+    with pytest.raises(errors.PickupWindowWithoutTimeZone):
+        PickupWindow.at_point(starts, ends, OMSK)
 
 
 def test_window_is_half_open() -> None:
@@ -147,7 +168,9 @@ def test_malformed_pickup_code_cannot_exist(raw: str) -> None:
 # --- Offer (И-1, И-4) -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("count", "valid"), [(0, False), (1, True), (50, True), (51, False)])
+@pytest.mark.parametrize(
+    ("count", "valid"), [(0, False), (1, True), (2, True), (49, True), (50, True), (51, False)]
+)
 def test_offer_holds_from_1_to_50_bundles(count: int, valid: bool) -> None:
     if valid:
         assert _offer(count).remaining == count
@@ -215,6 +238,13 @@ def test_booking_holds_from_1_to_3_bundles(count: int, error: type[Exception]) -
         require_bundles_per_booking(count)
 
 
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_one_two_and_three_bundles_make_a_booking(count: int) -> None:
+    """The inner values of the boundaries 0|1 and 3|4: none of them is refused."""
+    require_bundles_per_booking(count)
+    assert _booking(count).bundle_count == count
+
+
 def _booking(count: int = 2) -> Booking:
     return Booking(
         id=BookingId("b-1"),
@@ -272,8 +302,12 @@ def _at(hour: int, minute: int, second: int = 0) -> datetime:
 
 @pytest.mark.parametrize(
     ("moment", "status"),
-    [((20, 29, 59), BookingStatus.CREATED), ((20, 30, 0), BookingStatus.NOT_COLLECTED)],
-    ids=["second-before-end", "at-end"],
+    [
+        ((20, 29, 59), BookingStatus.CREATED),
+        ((20, 30, 0), BookingStatus.NOT_COLLECTED),
+        ((20, 30, 1), BookingStatus.NOT_COLLECTED),
+    ],
+    ids=["second-before-end", "at-end", "second-after-end"],
 )
 def test_created_booking_becomes_not_collected_at_the_end_of_the_window(
     moment: tuple[int, int, int], status: BookingStatus
@@ -287,10 +321,19 @@ def test_created_booking_becomes_not_collected_at_the_end_of_the_window(
     [
         ((18, 59, 59), errors.PickupNotStarted),
         ((19, 0, 0), None),
+        ((19, 0, 1), None),
         ((20, 29, 59), None),
         ((20, 30, 0), errors.BookingNotCollected),
+        ((20, 30, 1), errors.BookingNotCollected),
     ],
-    ids=["second-before-start", "at-start", "second-before-end", "at-end"],
+    ids=[
+        "second-before-start",
+        "at-start",
+        "second-after-start",
+        "second-before-end",
+        "at-end",
+        "second-after-end",
+    ],
 )
 def test_bundles_are_issued_only_within_the_window(
     moment: tuple[int, int, int], error: type[Exception] | None
@@ -467,3 +510,50 @@ def test_released_bundles_return_to_the_offer_but_not_above_its_count() -> None:
     assert offer.release(2).remaining == 4
     with pytest.raises(ValueError):
         offer.release(3)
+
+
+# --- Found by mutation testing (docs/testing/metrics.md) --------------------------------
+
+
+def test_published_offer_is_active() -> None:
+    assert _offer().status is OfferStatus.ACTIVE
+
+
+def test_buyer_cancellation_has_no_reason() -> None:
+    """A reason is the bakery's (FR-14); the buyer's cancellation stores none, not ''."""
+    cancelled = _booking().cancel(at=_at(18, 0))
+
+    assert cancelled.cancellation == Cancellation(at=_at(18, 0), by=BuyerId("buyer-1"))
+    assert cancelled.cancellation.reason is None
+
+
+@pytest.mark.parametrize(
+    ("value", "field"),
+    [
+        (WINDOW, "ends_at"),
+        (Price(36000, 15000), "reduced_kopecks"),
+        (BundleDescription("Набор", "хлеб"), "title"),
+        (PickupCode("ABC234"), "value"),
+        (_offer(), "remaining"),
+        (_booking(), "status"),
+        (Issue(at=START, by=STAFF), "by"),
+        (Cancellation(at=START, by=STAFF, reason="печь"), "reason"),
+    ],
+    ids=lambda v: type(v).__name__ if not isinstance(v, str) else v,
+)
+def test_values_and_aggregates_cannot_be_changed_in_place(value: object, field: str) -> None:
+    """A command returns a new object: a refused one leaves the old untouched, and the
+    tests of transitions rely on that. Changing in place would skip the invariants."""
+    with pytest.raises(FrozenInstanceError):
+        setattr(value, field, None)
+
+
+def test_refusals_carry_what_the_answer_names() -> None:
+    """The 409 answers name the moment and the state (AC-05.2, AC-05.4, AC-06.3)."""
+    with pytest.raises(errors.PickupNotStarted) as early:
+        _booking().issue(by=STAFF, at=_at(18, 59))
+    with pytest.raises(errors.BookingClosed) as closed:
+        _booking().cancel(at=_at(18, 0)).cancel(at=_at(18, 1))
+
+    assert early.value.starts_at == WINDOW.starts_at
+    assert closed.value.status is BookingStatus.CANCELLED_BY_BUYER

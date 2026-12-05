@@ -108,11 +108,12 @@ async def test_bakery_without_a_pickup_point_cannot_publish() -> None:
     """Debt Д-5 closed: an unknown bakery, or one not located (И-13), publishes nothing."""
     offers = InMemoryOfferRepository()
 
-    with pytest.raises(errors.UnknownBakery):
+    with pytest.raises(errors.UnknownBakery) as raised:
         await _service(START, offers).publish(
             _request(bakery_id=BakeryId("khlebnitsa")), staff("khlebnitsa")
         )
 
+    assert raised.value.bakery_id == "khlebnitsa"
     assert await offers.get(OfferId("id-1")) is None
 
 
