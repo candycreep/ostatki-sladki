@@ -293,18 +293,19 @@ class Booking:
 
     def issue(self, *, by: StaffId, at: datetime) -> "Booking":
         """FR-05, И-7, И-8: hand the bundles over within the window, once."""
-        match self.status_at(at):
-            case BookingStatus.ISSUED:
-                assert self.issued is not None
-                raise AlreadyIssued(self.issued.at)
-            case BookingStatus.NOT_COLLECTED:
-                raise BookingNotCollected(f"window ended at {self.window.ends_at.isoformat()}")
-            case BookingStatus.CREATED if at < self.window.starts_at:
-                raise PickupNotStarted(self.window.starts_at)
-            case BookingStatus.CREATED:
-                return replace(self, status=BookingStatus.ISSUED, issued=Issue(at=at, by=by))
-            case status:
-                raise BookingClosed(status)
+        # An if-chain, not `match`: the parser of mutmut 2.x (parso) does not read
+        # `match`, and the domain is the module under mutation testing (lab 5)
+        status = self.status_at(at)
+        if status is BookingStatus.ISSUED:
+            assert self.issued is not None
+            raise AlreadyIssued(self.issued.at)
+        if status is BookingStatus.NOT_COLLECTED:
+            raise BookingNotCollected(f"window ended at {self.window.ends_at.isoformat()}")
+        if status is not BookingStatus.CREATED:
+            raise BookingClosed(status)
+        if at < self.window.starts_at:
+            raise PickupNotStarted(self.window.starts_at)
+        return replace(self, status=BookingStatus.ISSUED, issued=Issue(at=at, by=by))
 
     def cancel(self, *, at: datetime) -> "Booking":
         """FR-06, И-7, И-9: the buyer cancels a created booking before the window starts."""
