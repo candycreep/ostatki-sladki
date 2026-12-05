@@ -1,6 +1,6 @@
 [project]
 name = "ostatki"
-version = "0.9.0"
+version = "0.10.0"
 description = "Остатки сладки: остатки дня пекарен со скидкой, бронь и выдача по коду"
 readme = "README.md"
 authors = [
@@ -89,7 +89,7 @@ branch = true
 #
 # mutmut 2.x counts a mutant killed only on exit code 1. A mutant that breaks the import
 # (StrEnum value None, `str & None` in an annotation) stops pytest with code 2 and was
-# reported as surviving: the first run showed 105 survivors, 27 of them such. Any failure
+# reported as surviving. The paired measurement is in docs/testing/metrics.md. A test failure
 # is turned into 1 (docs/testing/metrics.md)
 paths_to_mutate = "src/ostatki/domain/"
 tests_dir = "tests/"

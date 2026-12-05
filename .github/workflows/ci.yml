@@ -160,7 +160,10 @@ jobs:
       # Rule check 2: the suite passes in any order (pytest-randomly shuffles every run;
       # here three runs, three orders). A failure is fixed by its cause, never retried
       - name: Unit tests in random order, three times (docs/testing/flaky.md)
-        run: uv run pytest tests/unit -p randomly --count=3
+        run: |
+          for seed in 17 41 73; do
+            uv run pytest tests/unit -p randomly --randomly-seed="$seed"
+          done
 
   quality:
     name: Quality gates
@@ -213,11 +216,9 @@ jobs:
 
       - name: Mutation testing of src/ostatki/domain, at least 70 %
         run: |
-          # mutmut 2.x, pinned in pyproject.toml (>=2.4,<3); settings in [tool.mutmut]
-          # and mutmut_config.py. The run exits non-zero when mutants survive: the
-          # score script decides
-          uv run mutmut run --CI || true
-          uv run mutmut results || true
+          # In 2.x --CI returns nonzero on a fatal error; survivors are counted below.
+          uv run mutmut run --CI
+          uv run mutmut results
           uv run python scripts/mutation_score.py 70
 
   image:
