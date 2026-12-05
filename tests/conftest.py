@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from ostatki.app import create_app
 from ostatki.config import Settings
+from ostatki.logging import configure_logging
 from tests.database import POSTGRES_IMAGE, ROOT, alembic_config
 from tests.doubles import memory_storage
 
@@ -20,6 +21,7 @@ if TYPE_CHECKING:  # heavy imports only where the database is used
     from ostatki.adapters.postgres.db import Connection
 
 TEST_DATABASE_URL = "postgresql://test:test@localhost:5432/test"
+TEST_JWT_SECRET = "test-secret-for-signing-tokens-0123456789"
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +36,9 @@ def _clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
     monkeypatch.chdir(tmp_path)
+    # A test that built an application bound the log to its own captured output;
+    # the next test starts with the log on its own output, not on a closed one
+    configure_logging("warning", "test")
 
 
 @pytest.fixture
@@ -48,6 +53,7 @@ def settings() -> Settings:
         log_level="warning",
         app_version="0.0.0-test",
         database_url=TEST_DATABASE_URL,  # type: ignore[arg-type]
+        jwt_secret=TEST_JWT_SECRET,  # type: ignore[arg-type]
     )
 
 
@@ -108,3 +114,16 @@ async def connection(pool: "asyncpg.Pool") -> AsyncIterator["Connection"]:
             yield conn
         finally:
             await transaction.rollback()
+
+
+@pytest.fixture
+def database_settings(settings: Settings, migrated_database_url: str, pool: object) -> Settings:
+    """The service on the test database; `pool` has loaded the seeds."""
+    return settings.model_copy(update={"database_url": migrated_database_url})
+
+
+@pytest.fixture
+def api(database_settings: Settings) -> Iterator[TestClient]:
+    """The application as deployed: HTTP in front, PostgreSQL behind."""
+    with TestClient(create_app(settings=database_settings)) as client:
+        yield client

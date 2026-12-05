@@ -12,7 +12,7 @@ import pytest
 
 from ostatki.adapters.in_memory import InMemoryBookingRepository, InMemoryOfferRepository
 from ostatki.domain.booking import errors
-from ostatki.domain.booking.ids import BakeryId, BookingId, BuyerId, OfferId, StaffId
+from ostatki.domain.booking.ids import BakeryId, BookingId, BuyerId, OfferId
 from ostatki.domain.booking.model import (
     Booking,
     BookingStatus,
@@ -24,11 +24,11 @@ from ostatki.domain.booking.model import (
 )
 from ostatki.services.cancellation import BuyerCancellation
 from ostatki.services.pickup import IssueByCode
-from tests.doubles import OMSK_ZONE, FixedClock
+from tests.doubles import OMSK_ZONE, FixedClock, staff
 
 START = datetime(2030, 10, 14, 19, 0, tzinfo=OMSK_ZONE)  # window 19:00-20:30
 KOLOSOK, KHLEBNITSA = BakeryId("kolosok"), BakeryId("khlebnitsa")
-SELLER = StaffId("seller-1")
+SELLER = staff("kolosok", "seller", account="seller-1")
 
 
 @dataclass
@@ -96,7 +96,7 @@ async def test_issue_marks_the_moment_and_the_staff_member(world: World) -> None
 
     assert issued.status is BookingStatus.ISSUED
     assert issued.issued is not None
-    assert (issued.issued.at, issued.issued.by) == (START.replace(minute=12), SELLER)
+    assert (issued.issued.at, issued.issued.by) == (START.replace(minute=12), "seller-1")
     assert (await world.bookings.get(issued.id)) == issued
 
 
@@ -117,7 +117,7 @@ async def test_second_issue_of_one_code_answers_already_issued(world: World) -> 
     world.clock.moment = START.replace(minute=20)
 
     with pytest.raises(errors.AlreadyIssued) as raised:
-        await world.issue().issue(KOLOSOK, "A7K3PQ", StaffId("admin-1"))
+        await world.issue().issue(KOLOSOK, "A7K3PQ", staff("kolosok", account="admin-1"))
 
     assert raised.value.issued_at == START.replace(minute=12)
 

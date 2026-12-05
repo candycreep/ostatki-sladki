@@ -9,6 +9,7 @@ models and no autogeneration (ADR-0006). Every migration is written by hand.
 """
 
 import asyncio
+import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -25,9 +26,11 @@ if config.config_file_name is not None and config.attributes.get("configure_logg
 
 
 def _database_url() -> str:
-    url = config.get_main_option("sqlalchemy.url")
+    url = config.get_main_option("sqlalchemy.url") or os.environ.get("DATABASE_URL")
     if not url:
-        from ostatki.config import get_settings  # only the command line needs the settings
+        # The .env of a developer machine; migrations need the address, nothing else —
+        # not the signing secret of the service
+        from ostatki.config import get_settings
 
         url = str(get_settings().database_url)
     # The same address the service uses, with the async driver named for SQLAlchemy

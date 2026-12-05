@@ -1,15 +1,17 @@
 """Issue by pickup code (FR-05). Knows nothing about HTTP or SQL.
 
-Whether the staff member works in this bakery is checked before the scenario
-(sign-in and rights, lab 4B); the scenario looks only among the bookings of
-the bakery it is given, so a code of another bakery is «not found» (AC-05.7).
+The staff member must work in this bakery: another bakery looks absent (NFR-02).
+The scenario looks only among the bookings of the bakery, so a code of another
+bakery is «not found» (AC-05.7).
 """
 
+from ostatki.domain.access.model import Requester
 from ostatki.domain.booking.errors import BookingNotFound
-from ostatki.domain.booking.ids import BakeryId, StaffId
+from ostatki.domain.booking.ids import BakeryId
 from ostatki.domain.booking.model import Booking, PickupCode
 from ostatki.ports.clock import Clock
 from ostatki.ports.repositories import BookingRepository
+from ostatki.services.access import require_staff_of
 
 
 class IssueByCode:
@@ -17,7 +19,8 @@ class IssueByCode:
         self._bookings = bookings
         self._clock = clock
 
-    async def issue(self, bakery_id: BakeryId, entered_code: str, staff_id: StaffId) -> Booking:
+    async def issue(self, bakery_id: BakeryId, entered_code: str, requester: Requester) -> Booking:
+        staff_id = require_staff_of(requester, bakery_id)
         code = PickupCode.from_input(entered_code)  # AC-05.6, before any search
         booking = await self._bookings.find_by_code(bakery_id, code)
         if booking is None:

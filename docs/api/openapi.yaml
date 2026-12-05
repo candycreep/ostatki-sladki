@@ -1,0 +1,1184 @@
+openapi: 3.1.0
+
+info:
+  title: Остатки сладки API
+  version: 1.0.0
+  description: |
+    Остатки дня пекарен со скидкой: поиск рядом, бронь наборов, выдача по коду.
+
+    Описание первично: при расхождении правится код, а не описание (docs/api/README.md).
+    Все ошибки — в формате RFC 9457 (application/problem+json) и несут поле request_id,
+    совпадающее с идентификатором обращения в журнале и в заголовке X-Request-Id.
+    Служебные пути /health и /version — вне версии API и вне этого описания.
+
+    Моменты — по ISO 8601 с часовым поясом. Ответы показывают окно выдачи
+    в часовом поясе точки выдачи пекарни.
+  license:
+    name: Учебный проект ОмГТУ, все права у авторов
+    url: https://github.com/candycreep/ostatki-sladki
+  contact:
+    name: Команда «Остатки сладки»
+    url: https://github.com/candycreep/ostatki-sladki
+
+servers:
+  - url: http://localhost:8080
+    description: Локальная разработка
+
+# Protection by default: every operation needs an access token unless it says
+# `security: []`. A forgotten line closes an operation, it does not open it.
+security:
+  - bearerAuth: []
+
+tags:
+  - name: access
+    description: Учётные записи и маркеры (NFR-02, ADR-0004)
+  - name: offers
+    description: Предложения «остатки дня» (FR-01, FR-02)
+  - name: bookings
+    description: Брони покупателя (FR-03, FR-06)
+  - name: bakery
+    description: Кабинет пекарни (FR-01, FR-04, FR-05)
+
+paths:
+  /v1/accounts:
+    post:
+      tags: [access]
+      operationId: registerBuyer
+      summary: Зарегистрировать покупателя
+      security: []  # open on purpose: the caller has no account yet
+      description: |
+        Создаёт учётную запись покупателя. Учётные записи сотрудников заводит оператор
+        (FR-31), через эту операцию их не создать. Почта приводится к нижнему регистру.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewAccount' }
+            example: { email: buyer@example.com, password: 'не короче 8 знаков' }
+      responses:
+        '201':
+          description: Учётная запись создана
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+              example: { id: a0000000-0000-4000-8000-000000000003, email: buyer@example.com, kind: buyer }
+        '409': { $ref: '#/components/responses/EmailTaken' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/accounts/current:
+    get:
+      tags: [access]
+      operationId: getCurrentAccount
+      summary: Кто я — учётная запись и роль владельца маркера
+      description: |
+        Дополнение к перечню ЛР 2Г, найденное проверкой «на чужого клиента»: без него
+        клиент сотрудника не узнает идентификатор своей пекарни — маркер подписан,
+        но его содержимое не входит в контракт.
+      responses:
+        '200':
+          description: Учётная запись
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurrentAccount' }
+              examples:
+                staff: { $ref: '#/components/examples/StaffAccount' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/auth/tokens:
+    post:
+      tags: [access]
+      operationId: signIn
+      summary: Войти — получить маркер доступа и обновляющий маркер
+      security: []  # open on purpose: the caller has no token yet
+      description: |
+        Одно и то же сообщение для «такой учётной записи нет» и «пароль неверен»,
+        и одно и то же время ответа. Не более 5 попыток в минуту с одного адреса.
+
+        Маркер доступа живёт 15 минут (NFR-02) и отправляется в заголовке
+        `Authorization: Bearer …`. Обновляющий маркер живёт 30 дней и обменивается
+        на новую пару операцией POST /v1/auth/tokens/refresh; старый при этом
+        перестаёт действовать.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Credentials' }
+            example: { email: buyer1@example.com, password: '<учебный пароль из seeds/README.md>' }
+      responses:
+        '200':
+          description: Пара маркеров
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+              example:
+                access_token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhMDAw…
+                refresh_token: 3k9Q2c1M0lZb3VyIHJlZnJlc2ggdG9rZW4gaXMgcmFuZG9t
+                token_type: Bearer
+                expires_in: 900
+        '401': { $ref: '#/components/responses/InvalidCredentials' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/auth/tokens/refresh:
+    post:
+      tags: [access]
+      operationId: refreshTokens
+      summary: Обменять обновляющий маркер на новую пару
+      security: []  # open on purpose: the access token has expired, that is why we are here
+      description: |
+        Обновляющий маркер одноразовый: после обмена прежний недействителен.
+        Повторное предъявление прежнего маркера — 401; на 401 этой операции клиент
+        просит войти заново (POST /v1/auth/tokens). Если ответ на обмен потерялся,
+        сессия потеряна тоже — нужен новый вход. У отключённой учётной записи
+        обновляющие маркеры отозваны (NFR-02): через 15 минут после отключения
+        сотрудник теряет доступ.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+            example: { refresh_token: 3k9Q2c1M0lZb3VyIHJlZnJlc2ggdG9rZW4gaXMgcmFuZG9t }
+      responses:
+        '200':
+          description: Новая пара маркеров
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+              example:
+                access_token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhMDAw…
+                refresh_token: bmV3IHJlZnJlc2ggdG9rZW4sIHRoZSBvbGQgb25lIGlzIGdvbmU
+                token_type: Bearer
+                expires_in: 900
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/auth/tokens/current:
+    delete:
+      tags: [access]
+      operationId: signOut
+      summary: Выйти — отозвать обновляющий маркер этого входа
+      description: |
+        Отзывает обновляющий маркер, выданный вместе с предъявленным маркером доступа.
+        Сам маркер доступа досрочно не отзывается: он истечёт не позже чем через
+        15 минут (ADR-0004). Повторный выход — тоже 204.
+      responses:
+        '204':
+          description: Обновляющий маркер отозван
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/places:
+    get:
+      tags: [offers]
+      operationId: findPlace
+      summary: Координаты по адресу
+      security: []  # open on purpose: search works without an account (ADR-0004)
+      description: |
+        Отдельный ресурс, чтобы время внешней службы координат не входило во время
+        ответа списка рядом (К-1, NFR-01). Клиент запоминает найденные координаты
+        и строит список рядом по ним (AC-02.7).
+      parameters:
+        - name: query
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 200 }
+          example: Омск, ул. Ленина, 10
+      responses:
+        '200':
+          description: Найденный адрес и его координаты
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Place' }
+              example: { address: 'Омск, улица Ленина, 10', latitude: 54.984857, longitude: 73.367127 }
+        '404':
+          description: Адрес не распознан (AC-02.4)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://ostatki.example/problems/place-not-found
+                title: Не удалось найти адрес, уточните улицу и дом
+                status: 404
+                request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503':
+          description: Служба координат недоступна
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://ostatki.example/problems/places-unavailable
+                title: Поиск адреса временно недоступен
+                status: 503
+                request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+
+  /v1/offers:
+    get:
+      tags: [offers]
+      operationId: listOffersNearby
+      summary: Предложения рядом — по возрастанию расстояния
+      security: []  # open on purpose: NFR-02, the list needs no account
+      description: |
+        Только предложения, по которым можно забронировать: остаток больше нуля
+        и окно выдачи не закончилось (AC-02.2). Расстояние — по прямой от точки
+        до точки выдачи, в метрах. Граница радиуса включается.
+
+        Без `radius_m` — все такие предложения по возрастанию расстояния (AC-02.3:
+        «рядом ничего нет — посмотрите все»). Предложений в городе сотни, поэтому
+        страниц нет; ответ ограничен `limit`.
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema: { type: number, minimum: -90, maximum: 90 }
+          example: 54.98
+        - name: lon
+          in: query
+          required: true
+          schema: { type: number, minimum: -180, maximum: 180 }
+          example: 73.37
+        - name: radius_m
+          in: query
+          schema: { type: integer, minimum: 100, maximum: 50000 }
+          example: 2000
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: Предложения рядом
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OfferList' }
+              examples:
+                nearby: { $ref: '#/components/examples/OfferList' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/offers/{offer_id}:
+    get:
+      tags: [offers]
+      operationId: getOffer
+      summary: Карточка набора
+      security: []  # open on purpose: NFR-02
+      description: |
+        Показывается и с остатком 0 (AC-02.5): клиент пишет «Наборы закончились»
+        и не предлагает бронь.
+      parameters:
+        - $ref: '#/components/parameters/OfferId'
+      responses:
+        '200':
+          description: Предложение
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Offer' }
+              examples:
+                offer: { $ref: '#/components/examples/Offer' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/bakeries/{bakery_id}/offers:
+    post:
+      tags: [bakery]
+      operationId: publishOffer
+      summary: Опубликовать предложение
+      description: |
+        Только администратор этой пекарни (NFR-02). Продавцу — 403. Сотруднику другой
+        пекарни и для несуществующей пекарни — 404 с одним и тем же ответом (AC-01.6).
+
+        При нескольких ошибках в теле ответ 422 называет каждое поле (AC-01.5).
+
+        Повторная отправка (AC-01.2): с тем же заголовком Idempotency-Key возвращает
+        то же предложение с кодом 200, а не второе предложение. Ключ действует сутки.
+        Тот же ключ с другим телом — 422.
+      parameters:
+        - $ref: '#/components/parameters/BakeryId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewOffer' }
+            example:
+              title: Набор выпечки
+              contents: 2 булочки с корицей, круассан, хлеб
+              regular_price_kopecks: 36000
+              reduced_price_kopecks: 15000
+              bundle_count: 6
+              pickup_starts_at: '2030-10-14T19:00:00+06:00'
+              pickup_ends_at: '2030-10-14T20:30:00+06:00'
+      responses:
+        '201':
+          description: Предложение опубликовано
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Offer' }
+              examples:
+                offer: { $ref: '#/components/examples/Offer' }
+        '200':
+          description: Повтор с тем же ключом — предложение, опубликованное первым запросом
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Offer' }
+              examples:
+                offer: { $ref: '#/components/examples/Offer' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+    get:
+      tags: [bakery]
+      operationId: listBakeryOffers
+      summary: Предложения пекарни за день
+      description: |
+        Сотрудникам этой пекарни — администратору и продавцу. Покупателю — 403;
+        сотруднику другой пекарни — 404, как для несуществующей. Без `date` — сегодня
+        по местному времени точки выдачи (часовой пояс — в `bakery.time_zone`).
+      parameters:
+        - $ref: '#/components/parameters/BakeryId'
+        - $ref: '#/components/parameters/Date'
+      responses:
+        '200':
+          description: Предложения, окно выдачи которых в этот день
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date, items]
+                properties:
+                  date: { type: string, format: date }
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Offer' }
+              examples:
+                day: { $ref: '#/components/examples/BakeryOffers' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/bookings:
+    post:
+      tags: [bookings]
+      operationId: createBooking
+      summary: Забронировать наборы
+      description: |
+        Только покупателю; сотруднику — 403. 404 — предложения нет. Покупатель определяется маркером доступа:
+        поле buyer_id в теле не принимается (422), иначе любой вошедший бронировал бы
+        от чужого имени.
+
+        Повторная отправка (AC-03.7): с тем же Idempotency-Key — та же бронь с кодом 200.
+        Без ключа повтор — новый запрос и ответ 409 «У вас уже есть бронь на это
+        предложение» с идентификатором брони. Тот же ключ с другим телом — 422.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewBooking' }
+            example: { offer_id: 0b2e5c71-3a4d-4f88-9b21-6c7e8d9a0b11, bundle_count: 2 }
+      responses:
+        '201':
+          description: Бронь создана; код выдачи — в ответе (AC-03.1)
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+              examples:
+                created: { $ref: '#/components/examples/CreatedBooking' }
+        '200':
+          description: Повтор с тем же ключом — бронь, созданная первым запросом
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+              examples:
+                created: { $ref: '#/components/examples/CreatedBooking' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            Бронь невозможна в текущем состоянии предложения. `type` различает случаи:
+            bundles-sold-out — остаток 0 (AC-03.2); not-enough-bundles — остаток меньше
+            запрошенного, поле available (AC-03.3); bookings-closed — до конца окна выдачи
+            меньше 15 минут, приём броней закрыт (AC-03.5); active-booking-exists — у вас
+            уже есть бронь «создана» на это предложение, поле booking_id (AC-03.6).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              examples:
+                sold-out:
+                  value:
+                    type: https://ostatki.example/problems/bundles-sold-out
+                    title: Наборы закончились
+                    status: 409
+                    available: 0
+                    request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+                not-enough:
+                  value:
+                    type: https://ostatki.example/problems/not-enough-bundles
+                    title: Доступно наборов меньше, чем запрошено
+                    status: 409
+                    detail: 'Доступно наборов: 1'
+                    available: 1
+                    request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+                closed:
+                  value:
+                    type: https://ostatki.example/problems/bookings-closed
+                    title: Приём броней закрыт
+                    status: 409
+                    detail: До конца выдачи меньше 15 минут
+                    request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+                already-booked:
+                  value:
+                    type: https://ostatki.example/problems/active-booking-exists
+                    title: У вас уже есть бронь на это предложение
+                    status: 409
+                    booking_id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+                    request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503':
+          description: |
+            Не удалось выдать код выдачи — бронь не создана, повторите запрос. Повтор с тем же
+            Idempotency-Key безопасен
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://ostatki.example/problems/pickup-codes-exhausted
+                title: Не удалось выдать код выдачи, повторите
+                status: 503
+                request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+
+    get:
+      tags: [bookings]
+      operationId: listMyBookings
+      summary: Мои брони — свежие сверху
+      description: |
+        Только брони владельца маркера; сотруднику — 403. Разбиение по курсору: список
+        пополняется, и смещение давало бы повторы. Курсор непрозрачен: передаётся как есть,
+        испорченный — 422. На последней странице next_cursor равен null.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: cursor
+          in: query
+          description: Значение next_cursor из предыдущего ответа, как есть
+          schema: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: Страница списка
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingPage' }
+              examples:
+                last-page: { $ref: '#/components/examples/BookingPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/bookings/{booking_id}:
+    get:
+      tags: [bookings]
+      operationId: getBooking
+      summary: Одна бронь
+      description: |
+        Цель заголовка Location ответа 201. Сотруднику — 403. Покупатель видит только свою бронь;
+        чужая — 404, как несуществующая: 403 подтвердил бы, что бронь есть (NFR-02).
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: Бронь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+              examples:
+                created: { $ref: '#/components/examples/CreatedBooking' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/bookings/{booking_id}/cancellation:
+    post:
+      tags: [bookings]
+      operationId: cancelBooking
+      summary: Отменить свою бронь
+      description: |
+        Отмена — подчинённый ресурс, а не DELETE: бронь остаётся в истории, факт
+        отмены получает свой момент. Возможна до начала окна выдачи (AC-06.2);
+        наборы возвращаются в продажу (AC-06.1). Повтор той же отмены — 200
+        и та же отменённая бронь, наборы не возвращаются второй раз (AC-06.4).
+        Чужая бронь — 404 (AC-06.5). Сотруднику — 403.
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '201':
+          description: Бронь отменена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+              examples:
+                cancelled: { $ref: '#/components/examples/CancelledBooking' }
+        '200':
+          description: Бронь уже отменена этим покупателем — результат первой отмены
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+              examples:
+                cancelled: { $ref: '#/components/examples/CancelledBooking' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            Отмена невозможна: окно выдачи началось — type cancellation-too-late и поле
+            not_collected_at (AC-06.2); бронь уже выдана, не забрана или отменена пекарней —
+            booking-closed и поле status (AC-06.3)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://ostatki.example/problems/cancellation-too-late
+                title: Отмена возможна до начала окна выдачи
+                status: 409
+                detail: 'Если не придёте, бронь станет «не забрана» в 20:30'
+                not_collected_at: '2030-10-14T20:30:00+06:00'
+                request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/bakeries/{bakery_id}/bookings:
+    get:
+      tags: [bakery]
+      operationId: listBakeryBookings
+      summary: Брони пекарни за день — список для сборки и выдачи
+      description: |
+        Сотрудникам этой пекарни — администратору и продавцу; покупателю — 403;
+        сотруднику чужой пекарни — 404 (AC-04.6). Без `date` — сегодня
+        по местному времени точки выдачи (AC-04.3). Состояние «не забрана» видно
+        сразу в момент конца окна (AC-04.5, ADR-0005). to_collect — сумма наборов
+        броней в состоянии «создана» (AC-04.1).
+      parameters:
+        - $ref: '#/components/parameters/BakeryId'
+        - $ref: '#/components/parameters/Date'
+      responses:
+        '200':
+          description: Предложения дня и брони на них
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BakeryDay' }
+              examples:
+                day: { $ref: '#/components/examples/BakeryDay' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/bakeries/{bakery_id}/pickups:
+    post:
+      tags: [bakery]
+      operationId: issueByCode
+      summary: Выдать набор по коду
+      description: |
+        Сотрудник пекарни — администратор или продавец — вводит код, который назвал
+        покупатель. Строчные буквы считаются заглавными, пробелы по краям отбрасываются
+        (AC-05.6). Поиск идёт только среди броней этой пекарни: код чужой пекарни — 404
+        (AC-05.7). Покупателю — 403. Выдача — новый ресурс «выдача», а не изменение брони
+        по идентификатору: продавец знает код, а не идентификатор. Своего адреса у выдачи
+        нет — она видна в брони (status issued, status_changed_at).
+
+        Не более 10 вводов кода в минуту на сотрудника: защита от подбора кода у прилавка
+        (NFR-03).
+      parameters:
+        - $ref: '#/components/parameters/BakeryId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PickupRequest' }
+            example: { pickup_code: a7k3pq }
+      responses:
+        '201':
+          description: Набор выдан (AC-05.1)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pickup' }
+              example:
+                booking_id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+                bundle_count: 2
+                issued_at: '2030-10-14T19:12:00+06:00'
+                issued_by: a0000000-0000-4000-8000-000000000012
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Брони с этим кодом в пекарне нет (AC-05.2, AC-05.7), или пекарня чужая
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://ostatki.example/problems/booking-not-found
+                title: Бронь не найдена
+                status: 404
+                request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+        '409':
+          description: |
+            Выдача невозможна: already-issued — набор уже выдан, поле issued_at (AC-05.2,
+            AC-05.5); pickup-not-started — окно выдачи ещё не началось, поле starts_at (AC-05.4);
+            booking-not-collected — окно закончилось, бронь «не забрана» (AC-05.3)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://ostatki.example/problems/already-issued
+                title: Набор уже выдан
+                status: 409
+                detail: Уже выдана в 19:12
+                issued_at: '2030-10-14T19:12:00+06:00'
+                request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Маркер доступа, срок жизни 15 минут (NFR-02, ADR-0004). Получение —
+        POST /v1/auth/tokens, обновление — POST /v1/auth/tokens/refresh. В маркере —
+        только идентификатор учётной записи, роль и, у сотрудника, его пекарня:
+        маркер подписан, но не зашифрован.
+
+  headers:
+    Location:
+      description: Адрес созданного ресурса
+      schema: { type: string }
+      example: /v1/bookings/7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+
+  parameters:
+    BakeryId:
+      name: bakery_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+      example: b0000000-0000-4000-8000-000000000001
+    OfferId:
+      name: offer_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+      example: 0b2e5c71-3a4d-4f88-9b21-6c7e8d9a0b11
+    BookingId:
+      name: booking_id
+      in: path
+      required: true
+      description: Идентификатор не в формате UUID — 422
+      schema: { type: string, format: uuid }
+      example: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+    Date:
+      name: date
+      in: query
+      description: День по местному времени точки выдачи; без параметра — сегодня
+      schema: { type: string, format: date }
+      example: '2030-10-14'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Ключ повтора, который клиент порождает до первой отправки и повторяет при
+        повторной отправке той же формы. Необязателен, но без него повтор после
+        потерянного ответа даст 409 или второе предложение. Ключ свой у каждой учётной
+        записи и операции и действует сутки. Если повтор пришёл, пока первый запрос с тем
+        же ключом ещё выполняется, он дожидается первого и получает его результат.
+        Ключ не в формате UUID — 422.
+      schema: { type: string, format: uuid }
+      example: 7f3a9c12-4e55-4b1a-9c77-2e1f8d6b0a33
+
+  schemas:
+    NewAccount:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 8, maxLength: 256 }
+
+    Account:
+      type: object
+      required: [id, email, kind]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        kind: { type: string, enum: [buyer, staff] }
+
+    Credentials:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 1, maxLength: 256 }
+
+    RefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string, minLength: 1, maxLength: 200 }
+
+    TokenPair:
+      type: object
+      required: [access_token, refresh_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer, description: Срок маркера доступа в секундах }
+
+    Place:
+      type: object
+      required: [address, latitude, longitude]
+      properties:
+        address: { type: string }
+        latitude: { type: number }
+        longitude: { type: number }
+
+    NewOffer:
+      type: object
+      additionalProperties: false
+      required:
+        [title, contents, regular_price_kopecks, reduced_price_kopecks, bundle_count,
+         pickup_starts_at, pickup_ends_at]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        contents: { type: string, minLength: 1, maxLength: 1000 }
+        regular_price_kopecks: { type: integer, minimum: 1, maximum: 10000000 }
+        reduced_price_kopecks:
+          type: integer
+          minimum: 1
+          maximum: 10000000
+          description: Больше нуля и меньше обычной цены
+        bundle_count: { type: integer, minimum: 1, maximum: 50 }
+        pickup_starts_at:
+          type: string
+          format: date-time
+          description: С часовым поясом. Окно — от 15 минут до 4 часов, в пределах одних суток по времени точки выдачи
+        pickup_ends_at: { type: string, format: date-time }
+
+    Offer:
+      type: object
+      required:
+        [id, bakery, title, contents, regular_price_kopecks, reduced_price_kopecks,
+         bundle_count, remaining, pickup_starts_at, pickup_ends_at, status]
+      properties:
+        id: { type: string, format: uuid }
+        bakery: { $ref: '#/components/schemas/BakeryCard' }
+        title: { type: string }
+        contents: { type: string }
+        regular_price_kopecks: { type: integer }
+        reduced_price_kopecks: { type: integer }
+        bundle_count: { type: integer }
+        remaining: { type: integer, description: Сколько наборов ещё можно забронировать }
+        pickup_starts_at: { type: string, format: date-time }
+        pickup_ends_at: { type: string, format: date-time }
+        status:
+          type: string
+          enum: [active, withdrawn]
+          description: |
+            Клиент, встретивший неизвестное значение, показывает предложение без брони
+            (только просмотр), а не падает. Правило описано заранее, поэтому новое
+            значение добавляется без новой версии.
+
+    BakeryCard:
+      type: object
+      required: [id, name, address, time_zone]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        address: { type: string, description: Адрес точки выдачи }
+        time_zone: { type: string, description: 'Часовой пояс точки выдачи, например Asia/Omsk' }
+
+    CurrentAccount:
+      type: object
+      required: [id, email, role, bakery]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        role:
+          type: string
+          enum: [buyer, admin, seller]
+          description: |
+            Роль во входе. Клиент, встретивший неизвестное значение, показывает только
+            операции без входа, а не падает
+        bakery:
+          oneOf:
+            - { $ref: '#/components/schemas/BakeryCard' }
+            - { type: 'null' }
+          description: Пекарня сотрудника; null у покупателя
+
+    OfferList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [offer, distance_m]
+            properties:
+              offer: { $ref: '#/components/schemas/Offer' }
+              distance_m: { type: integer, description: По прямой до точки выдачи }
+
+    NewBooking:
+      type: object
+      additionalProperties: false
+      required: [offer_id, bundle_count]
+      properties:
+        offer_id: { type: string, format: uuid }
+        bundle_count: { type: integer, minimum: 1, maximum: 3 }
+
+    BookingStatus:
+      type: string
+      enum: [created, issued, cancelled_by_buyer, cancelled_by_bakery, not_collected]
+      description: |
+        «not_collected» не хранится, а наступает по времени в момент конца окна
+        (ADR-0005). Клиент, встретивший неизвестное значение, показывает бронь без
+        действий над ней (только просмотр), а не падает. Правило описано заранее,
+        поэтому новое значение добавляется без новой версии.
+
+    Booking:
+      type: object
+      required:
+        [id, offer_id, bakery_id, bundle_count, pickup_code, status, created_at,
+         pickup_starts_at, pickup_ends_at, status_changed_at]
+      properties:
+        id: { type: string, format: uuid }
+        offer_id: { type: string, format: uuid }
+        bakery_id: { type: string, format: uuid }
+        bundle_count: { type: integer, minimum: 1, maximum: 3 }
+        pickup_code: { type: string, pattern: '^[ABCDEFGHJKMNPQRSTUVWXYZ2-9]{6}$' }
+        status: { $ref: '#/components/schemas/BookingStatus' }
+        created_at: { type: string, format: date-time }
+        pickup_starts_at: { type: string, format: date-time }
+        pickup_ends_at: { type: string, format: date-time }
+        status_changed_at:
+          type: [string, 'null']
+          format: date-time
+          description: Момент выдачи, отмены или конца окна для «не забрана»; null, пока бронь «создана» (AC-06.3)
+
+    BookingPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Booking' }
+        next_cursor:
+          type: [string, 'null']
+          description: null на последней странице
+
+    BakeryDay:
+      type: object
+      required: [date, to_collect, offers, bookings]
+      properties:
+        date: { type: string, format: date }
+        to_collect: { type: integer, description: Сумма наборов броней «создана» }
+        offers:
+          type: array
+          items: { $ref: '#/components/schemas/Offer' }
+        bookings:
+          type: array
+          items:
+            type: object
+            required: [id, offer_id, pickup_code, bundle_count, status, created_at, status_changed_at]
+            properties:
+              id: { type: string, format: uuid }
+              offer_id: { type: string, format: uuid }
+              pickup_code: { type: string }
+              bundle_count: { type: integer }
+              status: { $ref: '#/components/schemas/BookingStatus' }
+              created_at: { type: string, format: date-time }
+              status_changed_at: { type: [string, 'null'], format: date-time }
+
+    PickupRequest:
+      type: object
+      additionalProperties: false
+      required: [pickup_code]
+      properties:
+        pickup_code: { type: string, minLength: 1, maxLength: 20 }
+
+    Pickup:
+      type: object
+      required: [booking_id, bundle_count, issued_at, issued_by]
+      properties:
+        booking_id: { type: string, format: uuid }
+        bundle_count: { type: integer }
+        issued_at: { type: string, format: date-time }
+        issued_by: { type: string, format: uuid }
+
+    Problem:
+      type: object
+      description: |
+        RFC 9457, дополнен полем request_id. Поле type опознаётся программой и не
+        меняется; title и detail — для человека. Клиент, встретивший неизвестный type,
+        показывает title и действует по коду ответа. Тело, которое не разобрано как JSON,
+        тоже получает 422 — с полем body в errors. Ошибки проверки (422) перечисляют
+        каждое поле с ошибкой в errors. Отдельные виды ошибок добавляют свои поля:
+        available, booking_id, issued_at, starts_at, not_collected_at.
+      required: [type, title, status, request_id]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        request_id: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }
+      additionalProperties: true
+
+  examples:
+    Offer:
+      summary: Активное предложение
+      value:
+        id: 0b2e5c71-3a4d-4f88-9b21-6c7e8d9a0b11
+        bakery:
+          id: b0000000-0000-4000-8000-000000000001
+          name: Колосок
+          address: Омск, ул. Ленина, 10
+          time_zone: Asia/Omsk
+        title: Набор выпечки
+        contents: 2 булочки с корицей, круассан, хлеб
+        regular_price_kopecks: 36000
+        reduced_price_kopecks: 15000
+        bundle_count: 6
+        remaining: 4
+        pickup_starts_at: '2030-10-14T19:00:00+06:00'
+        pickup_ends_at: '2030-10-14T20:30:00+06:00'
+        status: active
+    CreatedBooking:
+      summary: Созданная бронь
+      value:
+        id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+        offer_id: 0b2e5c71-3a4d-4f88-9b21-6c7e8d9a0b11
+        bakery_id: b0000000-0000-4000-8000-000000000001
+        bundle_count: 2
+        pickup_code: A7K3PQ
+        status: created
+        created_at: '2030-10-14T18:12:00+06:00'
+        pickup_starts_at: '2030-10-14T19:00:00+06:00'
+        pickup_ends_at: '2030-10-14T20:30:00+06:00'
+        status_changed_at: null
+    OfferList:
+      summary: Два предложения рядом
+      value:
+        items:
+          - distance_m: 320
+            offer:
+              id: 0b2e5c71-3a4d-4f88-9b21-6c7e8d9a0b11
+              bakery:
+                id: b0000000-0000-4000-8000-000000000001
+                name: Колосок
+                address: Омск, ул. Ленина, 10
+                time_zone: Asia/Omsk
+              title: Набор выпечки
+              contents: 2 булочки с корицей, круассан, хлеб
+              regular_price_kopecks: 36000
+              reduced_price_kopecks: 15000
+              bundle_count: 6
+              remaining: 4
+              pickup_starts_at: '2030-10-14T19:00:00+06:00'
+              pickup_ends_at: '2030-10-14T20:30:00+06:00'
+              status: active
+    BakeryOffers:
+      summary: Предложения пекарни за день
+      value:
+        date: '2030-10-14'
+        items:
+          -
+            id: 0b2e5c71-3a4d-4f88-9b21-6c7e8d9a0b11
+            bakery:
+              id: b0000000-0000-4000-8000-000000000001
+              name: Колосок
+              address: Омск, ул. Ленина, 10
+              time_zone: Asia/Omsk
+            title: Набор выпечки
+            contents: 2 булочки с корицей, круассан, хлеб
+            regular_price_kopecks: 36000
+            reduced_price_kopecks: 15000
+            bundle_count: 6
+            remaining: 4
+            pickup_starts_at: '2030-10-14T19:00:00+06:00'
+            pickup_ends_at: '2030-10-14T20:30:00+06:00'
+            status: active
+    BookingPage:
+      summary: Последняя страница моих броней
+      value:
+        items:
+          - id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+            offer_id: 0b2e5c71-3a4d-4f88-9b21-6c7e8d9a0b11
+            bakery_id: b0000000-0000-4000-8000-000000000001
+            bundle_count: 2
+            pickup_code: A7K3PQ
+            status: created
+            created_at: '2030-10-14T18:12:00+06:00'
+            pickup_starts_at: '2030-10-14T19:00:00+06:00'
+            pickup_ends_at: '2030-10-14T20:30:00+06:00'
+            status_changed_at: null
+        next_cursor: null
+    BakeryDay:
+      summary: Брони на сегодня
+      value:
+        date: '2030-10-14'
+        to_collect: 2
+        offers:
+          -
+            id: 0b2e5c71-3a4d-4f88-9b21-6c7e8d9a0b11
+            bakery:
+              id: b0000000-0000-4000-8000-000000000001
+              name: Колосок
+              address: Омск, ул. Ленина, 10
+              time_zone: Asia/Omsk
+            title: Набор выпечки
+            contents: 2 булочки с корицей, круассан, хлеб
+            regular_price_kopecks: 36000
+            reduced_price_kopecks: 15000
+            bundle_count: 6
+            remaining: 4
+            pickup_starts_at: '2030-10-14T19:00:00+06:00'
+            pickup_ends_at: '2030-10-14T20:30:00+06:00'
+            status: active
+        bookings:
+          - id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+            offer_id: 0b2e5c71-3a4d-4f88-9b21-6c7e8d9a0b11
+            pickup_code: A7K3PQ
+            bundle_count: 2
+            status: created
+            created_at: '2030-10-14T18:12:00+06:00'
+            status_changed_at: null
+    StaffAccount:
+      summary: Продавец пекарни
+      value:
+        id: a0000000-0000-4000-8000-000000000012
+        email: seller@kolosok.example.com
+        role: seller
+        bakery:
+          id: b0000000-0000-4000-8000-000000000001
+          name: Колосок
+          address: Омск, ул. Ленина, 10
+          time_zone: Asia/Omsk
+    CancelledBooking:
+      summary: Отменённая покупателем бронь
+      value:
+        id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+        offer_id: 0b2e5c71-3a4d-4f88-9b21-6c7e8d9a0b11
+        bakery_id: b0000000-0000-4000-8000-000000000001
+        bundle_count: 2
+        pickup_code: A7K3PQ
+        status: cancelled_by_buyer
+        created_at: '2030-10-14T18:12:00+06:00'
+        pickup_starts_at: '2030-10-14T19:00:00+06:00'
+        pickup_ends_at: '2030-10-14T20:30:00+06:00'
+        status_changed_at: '2030-10-14T18:20:00+06:00'
+
+  responses:
+    Unauthorized:
+      description: |
+        Маркер отсутствует, просрочен, подделан или не того вида. type token-expired —
+        маркер просрочен: обновить его (POST /v1/auth/tokens/refresh); type unauthorized —
+        войти заново. В заголовке WWW-Authenticate — Bearer.
+      headers:
+        WWW-Authenticate:
+          schema: { type: string }
+          example: Bearer
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://ostatki.example/problems/unauthorized
+            title: Требуется вход
+            status: 401
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+    InvalidCredentials:
+      description: Почта или пароль неверны — одно сообщение на оба случая
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://ostatki.example/problems/invalid-credentials
+            title: Неверные данные для входа
+            status: 401
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+    Forbidden:
+      description: Личность установлена, но роли недостаточно — показать сообщение, а не обновлять маркер
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://ostatki.example/problems/forbidden
+            title: Недостаточно прав
+            status: 403
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+    NotFound:
+      description: 'Ресурса нет — или он чужой: ответ одинаковый (NFR-02)'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://ostatki.example/problems/not-found
+            title: Не найдено
+            status: 404
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+    EmailTaken:
+      description: Учётная запись с этой почтой уже есть
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://ostatki.example/problems/email-taken
+            title: Почта уже зарегистрирована
+            status: 409
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+    ValidationFailed:
+      description: Данные разобраны, но не прошли проверку — errors называет каждое поле
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://ostatki.example/problems/validation-failed
+            title: Данные не прошли проверку
+            status: 422
+            errors:
+              - { field: reduced_price_kopecks, message: Сниженная цена меньше обычной }
+              - { field: bundle_count, message: От 1 до 50 наборов }
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+    TooManyRequests:
+      description: Превышен предел частоты обращений
+      headers:
+        Retry-After:
+          description: Через сколько секунд повторить
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://ostatki.example/problems/too-many-requests
+            title: Слишком много попыток
+            status: 429
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77

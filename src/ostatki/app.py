@@ -2,15 +2,20 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 import structlog
 from fastapi import FastAPI
-from fastapi.exceptions import RequestValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from ostatki.adapters.http import bookings, system
-from ostatki.adapters.http.middleware import internal_server_error, request_context
+from ostatki.adapters.http import api_access, api_bakery, api_bookings, api_offers, system
+from ostatki.adapters.http.middleware import request_context
+from ostatki.adapters.http.problems import register_problem_handlers
+from ostatki.adapters.http.protection import SlidingWindow, protect
+from ostatki.adapters.places import NominatimPlaces, UnconfiguredPlaces
 from ostatki.adapters.postgres.db import POOL_MAX_SIZE, create_pool
+from ostatki.adapters.security.passwords import Argon2Passwords
+from ostatki.adapters.security.tokens import JwtAccessTokens
 from ostatki.adapters.storage import PostgresStorage, Storage
 from ostatki.config import Settings, get_settings
 from ostatki.logging import configure_logging
@@ -44,18 +49,39 @@ def create_app(settings: Settings | None = None, storage: Storage | None = None)
             await pool.close()
             structlog.get_logger().info("database_pool_closed")
 
+    # The generated description is open only in development: least surface (lab 2V).
+    # The contract is docs/api/openapi.yaml; the generated one serves to check it.
+    development = settings.environment == "development"
     app = FastAPI(
         title="Остатки сладки API",
         version=settings.app_version,
-        docs_url="/docs",
-        openapi_url="/openapi.json",
+        docs_url="/docs" if development else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if development else None,
         lifespan=lifespan,
     )
+    protect(app, settings)
     app.add_middleware(BaseHTTPMiddleware, dispatch=request_context)
-    app.add_exception_handler(500, internal_server_error)
+    register_problem_handlers(app)
     app.include_router(system.router)
-    app.include_router(bookings.router)
-    app.add_exception_handler(RequestValidationError, bookings.invalid_body)
+    for router in (api_access, api_offers, api_bookings, api_bakery):
+        app.include_router(router.router)
+
+    app.state.passwords = Argon2Passwords()
+    app.state.access_tokens = JwtAccessTokens(
+        settings.jwt_secret.get_secret_value(),
+        timedelta(minutes=settings.access_token_ttl_minutes),
+    )
+    app.state.places = (
+        NominatimPlaces(str(settings.geocoder_url))
+        if settings.geocoder_url
+        else UnconfiguredPlaces()
+    )
+    app.state.limiters = {
+        "sign_in": SlidingWindow(limit=5, window_seconds=60),  # against password guessing
+        "registration": SlidingWindow(limit=5, window_seconds=60),
+        "pickup_code": SlidingWindow(limit=10, window_seconds=60),  # NFR-03
+    }
 
     # Handlers receive settings through the dependency mechanism; the
     # instance built here is the one they get.

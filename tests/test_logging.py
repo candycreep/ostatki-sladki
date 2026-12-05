@@ -164,6 +164,7 @@ def test_database_password_does_not_reach_the_log(
         environment="production",
         log_level="debug",
         database_url="postgresql://ostatki:s3cr3t-pass@db:5432/ostatki",  # type: ignore[arg-type]
+        jwt_secret="test-secret-for-signing-tokens-0123456789",  # type: ignore[arg-type]
     )
 
     with TestClient(create_app(settings=settings, storage=memory_storage())) as client:

@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn
+from pydantic import AnyHttpUrl, Field, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["debug", "info", "warning", "error"]
@@ -35,6 +35,19 @@ class Settings(BaseSettings):
     # Required: no default. A service started without it must refuse to run
     # instead of silently connecting to a database nobody meant.
     database_url: PostgresDsn
+
+    # Required, no default: with a known default anyone could sign tokens.
+    # SecretStr prints as stars, so logging the settings does not leak it.
+    jwt_secret: SecretStr = Field(min_length=32)
+    access_token_ttl_minutes: int = Field(default=15, ge=1, le=60)  # NFR-02: at most 15
+    refresh_token_ttl_days: int = Field(default=30, ge=1, le=90)  # ADR-0004
+
+    # Origins allowed to call the API from a browser (lab 8). A list, never "*":
+    # a wildcard allows any site and does not work with credentials.
+    cors_allowed_origins: list[str] = Field(default_factory=list)
+
+    # Address search (FR-02, places). Without it the operation answers 503.
+    geocoder_url: AnyHttpUrl | None = None
 
 
 @lru_cache

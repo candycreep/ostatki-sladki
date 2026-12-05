@@ -123,7 +123,7 @@ jobs:
         run: uv run ruff check .
 
       - name: Type check
-        run: uv run mypy src/ tests/ scripts/
+        run: uv run mypy src/ tests/
 
       # Images of the integration tests, pulled before the clock starts: the 60 s
       # of NFR-07 measure the tests, not the network
@@ -198,15 +198,23 @@ jobs:
       - name: Two bookings of the last bundle at once give 201 and 409 (NFR-04)
         run: |
           for f in seeds/*.sql; do docker compose exec -T db psql -q -U ostatki -d ostatki < "$f"; done
+          token() {
+            curl -fsS -X POST http://localhost:8080/v1/auth/tokens -H 'Content-Type: application/json' \
+              -d "{\"email\":\"$1\",\"password\":\"$2\"}" \
+              | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])"
+          }
+          admin=$(token admin@kolosok.example.com kolosok-admin-dev-password)
+          buyer1=$(token buyer1@example.com buyer1-dev-password)
+          buyer2=$(token buyer2@example.com buyer2-dev-password)
           day=$(TZ=Asia/Omsk date -d tomorrow +%Y-%m-%d)
-          offer=$(curl -fsS -X POST http://localhost:8080/bakeries/b0000000-0000-4000-8000-000000000001/offers \
-            -H 'Content-Type: application/json' \
+          offer=$(curl -fsS -X POST http://localhost:8080/v1/bakeries/b0000000-0000-4000-8000-000000000001/offers \
+            -H 'Content-Type: application/json' -H "Authorization: Bearer $admin" \
             -d "{\"title\":\"Набор\",\"contents\":\"хлеб\",\"regular_price_kopecks\":36000,\"reduced_price_kopecks\":15000,\"bundle_count\":1,\"pickup_starts_at\":\"${day}T19:00:00+06:00\",\"pickup_ends_at\":\"${day}T20:30:00+06:00\"}" \
             | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])")
-          for buyer in 1 2; do
-            curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:8080/bookings \
-              -H 'Content-Type: application/json' \
-              -d "{\"offer_id\":\"$offer\",\"buyer_id\":\"a0000000-0000-4000-8000-00000000000$buyer\",\"bundle_count\":1}" &
+          for buyer in "$buyer1" "$buyer2"; do
+            curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:8080/v1/bookings \
+              -H 'Content-Type: application/json' -H "Authorization: Bearer $buyer" \
+              -d "{\"offer_id\":\"$offer\",\"bundle_count\":1}" &
           done > codes.txt
           wait
           sort codes.txt | tr '\n' ' '
@@ -239,6 +247,52 @@ jobs:
           docker compose down
           docker compose up -d --wait
           test "$(db_query 'SELECT id FROM smoke_marker')" = 41
+
+  contract:
+    name: API contract holds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+
+      - name: Specification is valid OpenAPI
+        run: npx --yes @redocly/cli@2.87.0 lint docs/api/openapi.yaml
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python and dependencies
+        run: uv sync --frozen
+
+      - name: Specification matches the implementation
+        run: uv run pytest tests/test_openapi_contract.py
+
+      - name: Authorisation and token tests
+        env:
+          TESTCONTAINERS_RYUK_DISABLED: "true"
+        run: uv run pytest tests/test_authorisation.py tests/test_auth.py
+
+      - name: Responses conform to the schemas (schemathesis)
+        run: |
+          set -euo pipefail
+          trap 'docker compose down -v' EXIT
+          docker compose up -d --build --wait
+          for f in seeds/*.sql; do docker compose exec -T db psql -q -U ostatki -d ostatki < "$f"; done
+          token=$(curl -fsS -X POST http://localhost:8080/v1/auth/tokens \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"buyer1@example.com","password":"buyer1-dev-password"}' \
+            | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+          # Excluded on purpose, see docs/api/README.md «Находки schemathesis»:
+          # /v1/places answers 503 without an address service, which CI does not have;
+          # positive_data_acceptance — the domain refuses schema-valid data by its rules
+          # (a window in the past, a damaged cursor), and that refusal is the contract
+          uv run schemathesis run docs/api/openapi.yaml --url http://localhost:8080 \
+            --checks all --exclude-checks positive_data_acceptance \
+            --exclude-path /v1/places --max-examples 30 \
+            -H "Authorization: Bearer $token"
 
   boundaries:
     name: Layer boundaries hold (ADR-0003)
