@@ -1,8 +1,7 @@
 """Rule check of the traceability matrix (docs/testing/strategy.md), run by CI.
 
-1. A Must requirement that has code has a check. A Must requirement without code is
-   allowed only while it is «Записано» or «Спроектировано»: code without a check is
-   the gap the rule exists for; a requirement not built yet is a backlog item.
+1. Every Must requirement names a check. Planned acceptance is identified explicitly.
+   A Must requirement without code may only be «Записано» or «Спроектировано».
 2. Every file and every test the matrix names exists. Found in lab 5: the matrix
    pointed to tests deleted in lab 4B, and the requirements looked checked.
 
@@ -44,8 +43,8 @@ def main() -> int:
     tests = _test_names()
     for req, _title, priority, _source, _decision, code, check, state in _rows():
         if priority == "Must":
-            if code not in EMPTY and check in EMPTY:
-                problems.append(f"{req}: Must, has code, has no check")
+            if check in EMPTY:
+                problems.append(f"{req}: Must, has no check")
             if code in EMPTY and not state.startswith(NOT_BUILT):
                 problems.append(f"{req}: Must, no code, but the state is «{state}»")
         for token in re.findall(r"`([^`]+)`", code + " " + check):
