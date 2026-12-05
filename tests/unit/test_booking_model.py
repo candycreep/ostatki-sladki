@@ -557,3 +557,17 @@ def test_refusals_carry_what_the_answer_names() -> None:
 
     assert early.value.starts_at == WINDOW.starts_at
     assert closed.value.status is BookingStatus.CANCELLED_BY_BUYER
+
+
+def test_api_names_the_moment_of_each_visible_state_change() -> None:
+    from ostatki.adapters.http.schemas import BookingOut
+
+    booking = _booking()
+    before = START - timedelta(minutes=1)
+    assert BookingOut.of(booking, before).status_changed_at is None
+    assert BookingOut.of(booking, WINDOW.ends_at).status_changed_at == WINDOW.ends_at
+    assert BookingOut.of(booking.cancel(at=before), START).status_changed_at == before
+    assert (
+        BookingOut.of(booking.issue(by=StaffId("seller"), at=START), START).status_changed_at
+        == START
+    )

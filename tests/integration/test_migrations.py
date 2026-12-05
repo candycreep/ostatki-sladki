@@ -206,3 +206,26 @@ def test_contract_removes_only_the_three_legacy_columns(empty_database_url: str)
     assert asyncio.run(booking_columns()) == before - legacy
     command.downgrade(config, "0004")
     assert asyncio.run(booking_columns()) == before
+
+
+def test_open_window_index_can_be_removed_without_rebuilding_offers(
+    empty_database_url: str,
+) -> None:
+    config = alembic_config(empty_database_url)
+
+    async def definition() -> str | None:
+        conn = await asyncpg.connect(empty_database_url)
+        try:
+            value: str | None = await conn.fetchval(
+                "SELECT indexdef FROM pg_indexes WHERE tablename='offers' "
+                "AND indexname='offers_open_window_idx'"
+            )
+            return value
+        finally:
+            await conn.close()
+
+    command.upgrade(config, "0009")
+    index = asyncio.run(definition())
+    assert index and "(window_ends_at)" in index and "'active'" in index
+    command.downgrade(config, "0008")
+    assert asyncio.run(definition()) is None
