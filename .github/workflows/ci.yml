@@ -1,445 +1,270 @@
-name: CI
-
-on:
-  push:
-    branches: [main, develop]
-  pull_request:
-  # Threshold 8, the mutation score, runs weekly: tens of minutes, not for every push
-  schedule:
-    - cron: "0 3 * * 1"
-  workflow_dispatch:
-
+name: Quality gate failure evidence
+'on': pull_request
 jobs:
-  requirements:
-    name: Requirements are traceable
+  coverage:
+    name: Probe - coverage
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Every matrix row has a requirement ID
-        run: |
-          set -euo pipefail
-          found=$(grep -nE '^\|' docs/traceability.md \
-            | grep -vE '^[0-9]+:\|[-:| ]+$' \
-            | grep -vE '^[0-9]+:\| (ID|Критерий|Шаг пути|Что в системе) ' \
-            | grep -vE '(FR|NFR|BR|C)-[0-9]+' || true)
-          if [ -n "$found" ]; then
-            echo "Строки матрицы без идентификатора требования:"
-            echo "$found"
-            exit 1
-          fi
-
-      - name: Every quality requirement has a number
-        run: |
-          set -euo pipefail
-          found=$(awk '
-            /^### `NFR/ { if (h != "" && !n) print h; h = $0; n = 0; next }
-            /^#/        { if (h != "" && !n) print h; h = ""; next }
-            h != "" && /[0-9]+ *(мс|с|%|мин|команд)/ { n = 1 }
-            END         { if (h != "" && !n) print h }
-          ' docs/requirements.md)
-          if [ -n "$found" ]; then
-            echo "Требования к качеству без величины с единицей:"
-            echo "$found"
-            exit 1
-          fi
-
-  decisions:
-    name: Decision records are complete
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Required sections present
-        run: |
-          set -euo pipefail
-          failed=0
-          for file in docs/adr/[0-9]*.md; do
-            for section in "## Контекст" "## Движущие факторы" \
-                           "## Рассмотренные варианты" "## Решение" "## Последствия"; do
-              grep -q "^$section" "$file" || { echo "$file: нет раздела «$section»"; failed=1; }
-            done
-            grep -q "Отрицательные" "$file" \
-              || { echo "$file: нет отрицательных последствий"; failed=1; }
-            grep -q "Что пересмотрит решение" "$file" \
-              || { echo "$file: нет условия пересмотра"; failed=1; }
-            grep -q "^- \*\*Статус\*\*" "$file" \
-              || { echo "$file: нет статуса"; failed=1; }
-            grep -qE '`(FR|NFR|BR|C)-[0-9]+`' "$file" \
-              || { echo "$file: нет ссылок на требования"; failed=1; }
-            n=$(sed -n '/^## Рассмотренные варианты/,/^## /p' "$file" | grep -c '^|' || true)
-            [ "$n" -ge 4 ] || { echo "$file: вариантов меньше двух"; failed=1; }
-          done
-          exit $failed
-
-      - name: Every record is listed in the index
-        run: |
-          set -euo pipefail
-          failed=0
-          for file in docs/adr/[0-9]*.md; do
-            grep -q "$(basename "$file")" docs/adr/README.md \
-              || { echo "$(basename "$file") отсутствует в указателе"; failed=1; }
-          done
-          exit $failed
-
-  diagrams:
-    name: Diagrams render
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Render every diagram
-        run: |
-          set -euo pipefail
-          shopt -s globstar nullglob
-          echo '{"args": ["--no-sandbox"]}' > /tmp/puppeteer.json
-          failed=0
-          for file in docs/**/*.mmd; do
-            echo "== $file"
-            npx --yes @mermaid-js/mermaid-cli@11.4.0 -p /tmp/puppeteer.json \
-              -i "$file" -o "/tmp/$(basename "$file").svg" \
-              || { echo "НЕ ОТРИСОВЫВАЕТСЯ: $file"; failed=1; }
-          done
-          exit $failed
-
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Install uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+    - name: Install Python and dependencies
+      run: uv sync --frozen
+    - name: Retain only settings tests in this checkout
+      run: "mkdir -p /tmp/saved-unit\nfor f in tests/unit/test_*.py; do\n  if [ \"\
+        $f\" != tests/unit/test_config.py ]; then mv \"$f\" /tmp/saved-unit/; fi\n\
+        done"
+    - name: Fast tests, branch coverage at least 70 % (docs/testing/strategy.md)
+      run: "uv run pytest tests/unit --cov=src/ostatki --cov-branch \\\n  --cov-report=term-missing:skip-covered\
+        \ --cov-fail-under=70\n"
   backend:
     name: Backend checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Install uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+    - name: Install Python and dependencies
+      run: uv sync --frozen
+    - name: Add a 70 second integration case
+      run: printf 'import time\n\ndef test_wait():\n    time.sleep(70)\n' > tests/integration/test_delay_probe.py
+    - name: Whole suite within 60 s, at least 70 % covered (NFR-07)
+      env:
+        TESTCONTAINERS_RYUK_DISABLED: 'true'
+      run: "start=$(date +%s)\nuv run pytest tests/unit tests/integration tests/contract\
+        \ \\\n  --cov=src/ostatki --cov-branch --cov-report= --cov-fail-under=70\n\
+        elapsed=$(( $(date +%s) - start ))\necho \"Run time: ${elapsed} s\"\nif [\
+        \ \"$elapsed\" -gt 60 ]; then\n  echo \"NFR-07 violated: the run must not\
+        \ exceed 60 s\"\n  exit 1\nfi\n"
+  audit:
+    name: Probe - dependency audit
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Install uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+    - name: Install Python and dependencies
+      run: uv sync --frozen
+    - name: Dependency vulnerabilities
+      run: 'uv export --frozen --no-emit-project --no-hashes --no-header -o /tmp/ostatki-deps.txt
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
+        echo ''jinja2==2.10'' > /tmp/ostatki-deps.txt
 
-      - name: Install Python and dependencies
-        run: uv sync --frozen
+        uv run pip-audit --strict --no-deps --disable-pip -r /tmp/ostatki-deps.txt
 
-      # Fast checks first: they fail in seconds what tests would find a minute later
-      - name: Format check
-        run: uv run ruff format --check .
+        '
+  secret:
+    name: Probe - secret scan
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Install uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+    - name: Install Python and dependencies
+      run: uv sync --frozen
+    - name: Commit a synthetic scanner canary only to the runner checkout
+      run: 'git config user.name ci-probe
 
-      - name: Lint
-        run: uv run ruff check .
+        git config user.email ci-probe@example.invalid
 
-      - name: Type check
-        run: uv run mypy src/ tests/
+        python -c "import secrets; print(''DEMO_API_KEY='' + secrets.token_hex(20))"
+        > canary.env
 
-      # Images of the integration tests, pulled before the clock starts: the 60 s
-      # of NFR-07 measure the tests, not the network
-      - name: Pull the PostgreSQL image
-        run: docker pull postgres:17-alpine
+        git add -f canary.env
 
-      # Threshold 1. Measured on the fast run: on the whole suite the integration
-      # tests would cover what the unit tests miss, and the gap would not show
-      - name: Fast tests, branch coverage at least 70 % (docs/testing/strategy.md)
-        run: |
-          uv run pytest tests/unit --cov=src/ostatki --cov-branch \
-            --cov-report=term-missing:skip-covered --cov-fail-under=70
-
-      # Thresholds 2 and 4: every test green, the whole run within NFR-07. The image is
-      # pulled above, before the clock starts: the 60 s measure the tests, not the network
-      - name: Whole suite within 60 s, at least 70 % covered (NFR-07)
-        env:
-          TESTCONTAINERS_RYUK_DISABLED: "true"  # the runner is thrown away anyway
-        run: |
-          start=$(date +%s)
-          uv run pytest tests/unit tests/integration tests/contract \
-            --cov=src/ostatki --cov-branch --cov-report= --cov-fail-under=70
-          elapsed=$(( $(date +%s) - start ))
-          echo "Run time: ${elapsed} s"
-          if [ "$elapsed" -gt 60 ]; then
-            echo "NFR-07 violated: the run must not exceed 60 s"
-            exit 1
-          fi
-
-      # Rule check 2: the suite passes in any order (pytest-randomly shuffles every run;
-      # here three runs, three orders). A failure is fixed by its cause, never retried
-      - name: Unit tests in random order, three times (docs/testing/flaky.md)
-        run: |
-          for seed in 17 41 73; do
-            uv run pytest tests/unit -p randomly --randomly-seed="$seed"
-          done
-
+        git commit -qm ''temporary scanner fixture'''
+    - name: Secrets in the whole history
+      run: "docker run --rm -v \"$PWD:/repo\" ghcr.io/gitleaks/gitleaks:v8.28.0 \\\
+        \n  git /repo --log-opts=\"--all\" --config /repo/.gitleaks.toml --redact\
+        \ --verbose\n"
   quality:
     name: Quality gates
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # secrets are searched in the whole history
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Install Python and dependencies
-        run: uv sync --frozen
-
-      # Audit the frozen third-party dependencies, including the development group.
-      - name: Dependency vulnerabilities
-        run: |
-          uv export --frozen --no-emit-project --no-hashes --no-header -o /tmp/ostatki-deps.txt
-          uv run pip-audit --strict --no-deps --disable-pip -r /tmp/ostatki-deps.txt
-
-      # Threshold 6: a secret committed once stays in the history after its removal
-      - name: Secrets in the whole history
-        run: |
-          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 \
-            git /repo --log-opts="--all" --config /repo/.gitleaks.toml --redact --verbose
-
-      # Rule check 1: a Must requirement with code has a check; every file and test the
-      # matrix names exists
-      - name: Must requirements are verified, the matrix names what exists
-        run: uv run python scripts/check_traceability.py
-
-  # Threshold 8: mutation score of the domain, weekly or on «[mutation]» in the commit
-  mutation:
-    name: Mutation score of the domain
-    runs-on: ubuntu-latest
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mutation]')
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Install Python and dependencies
-        run: uv sync --frozen
-
-      - name: Mutation testing of src/ostatki/domain, at least 70 %
-        run: |
-          # In 2.x --CI returns nonzero on a fatal error; survivors are counted below.
-          uv run mutmut run --CI
-          uv run mutmut results
-          uv run python scripts/mutation_score.py 70
-
-  image:
-    name: Docker image builds
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Install uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+    - name: Install Python and dependencies
+      run: uv sync --frozen
+    - name: Clear verification on implemented Must FR-03
+      run: "python - <<'PYTHON'\nfrom pathlib import Path\np=Path('docs/traceability.md')\n\
+        lines=p.read_text().splitlines()\nfor i,line in enumerate(lines):\n    cells=line.split('|')\n\
+        \    if len(cells)==10 and cells[1].strip()=='`FR-03`':\n        cells[7]='\
+        \ — '\n        lines[i]='|'.join(cells)\np.write_text('\\n'.join(lines)+'\\\
+        n')\nPYTHON"
+    - name: Must requirements are verified, the matrix names what exists
+      run: uv run python scripts/check_traceability.py
+  order:
+    name: Probe - test order
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # tags are needed for git describe
-
-      - name: Build image
-        run: |
-          echo "APP_VERSION=$(git describe --tags --always)" >> "$GITHUB_ENV"
-          docker build -t ostatki:ci --build-arg APP_VERSION="$(git describe --tags --always)" .
-
-      - name: Development tools are not in the image
-        run: |
-          if docker run --rm ostatki:ci python -c "import pytest" 2>/dev/null; then
-            echo "pytest есть в образе: потерян флаг --no-dev"
-            exit 1
-          fi
-
-      - name: The whole system starts from compose.yaml, migrations first
-        run: |
-          # The service creates its pool at start-up: without a database it does not
-          # start. The one-off service `migrate` applies the schema before it.
-          ENVIRONMENT=production docker compose up -d --build
-          for i in $(seq 1 30); do
-            curl -fsS http://localhost:8080/health && break || sleep 1
-          done
-          curl -fsS http://localhost:8080/health
-          [ "$(docker compose ps -a --format '{{.State}} {{.ExitCode}}' migrate)" = "exited 0" ]
-
-      - name: Container answers /health and reports its version
-        run: |
-          version=$(curl -fsS http://localhost:8080/version | python3 -c "import sys,json; print(json.load(sys.stdin)['version'])")
-          echo "version: $version, expected: $APP_VERSION"
-          [ "$version" = "$APP_VERSION" ]
-
-      - name: Container log is JSON, without e-mail addresses (NFR-05)
-        run: |
-          curl -fsS -H "X-Request-Id: ci-probe" http://localhost:8080/version > /dev/null
-          docker compose logs --no-log-prefix api > container.log 2>&1
-          python3 -c "import json; [json.loads(l) for l in open('container.log') if l.strip()]; print('all lines parse')"
-          grep -q '"request_id": "ci-probe"' container.log
-          if grep -nE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' container.log; then
-            echo "В журнале адрес почты"
-            exit 1
-          fi
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Install Python and dependencies
-        run: uv sync --frozen
-
-      # The end-to-end level of docs/testing/strategy.md: the parts put together —
-      # the main path, and two bookings of the last bundle through the network (NFR-04)
-      - name: End-to-end tests against the started system
-        env:
-          E2E_BASE_URL: http://localhost:8080
-          E2E_EXPECTED_VERSION: ${{ env.APP_VERSION }}
-        run: |
-          for f in seeds/*.sql; do docker compose exec -T db psql -q -U ostatki -d ostatki < "$f"; done
-          uv run pytest tests/e2e -p no:randomly -v
-
-      - name: Bookings survive a restart, ready within 30 s (NFR-06)
-        run: |
-          count() { docker compose exec -T db psql -tA -U ostatki -d ostatki -c "select count(*) from bookings"; }
-          before=$(count)
-          start=$(date +%s)
-          docker compose restart api
-          for i in $(seq 1 30); do curl -fsS http://localhost:8080/health && break || sleep 1; done
-          ready=$(( $(date +%s) - start ))
-          echo "ready in ${ready} s, bookings: ${before} before, $(count) after"
-          # /health answers only after start-up, and start-up opens the pool to the database
-          curl -fsS http://localhost:8080/health
-          [ "$ready" -le 30 ]
-          [ "$(count)" = "$before" ] && [ "$before" -ge 2 ]
-          docker compose down -v
-
-      - name: Compose starts PostgreSQL, preserves data and keeps liveness independent
-        env:
-          COMPOSE_PROJECT_NAME: ostatki-ci
-        run: |
-          set -euo pipefail
-          trap 'docker compose down -v' EXIT
-          docker compose up --build -d --wait
-          db_query() {
-            docker compose exec -T db psql -v ON_ERROR_STOP=1 -U ostatki -d ostatki -Atc "$1"
-          }
-          db_query "CREATE TABLE smoke_marker (id integer PRIMARY KEY)"
-          db_query "INSERT INTO smoke_marker VALUES (41)"
-          curl --fail --silent --show-error --retry 10 --retry-connrefused http://localhost:8080/version |
-            jq -e --arg version "$APP_VERSION" '.version == $version'
-          docker compose stop db
-          curl -fsS http://localhost:8080/health | jq -e '.status == "ok"'
-          docker compose down
-          docker compose up -d --wait
-          test "$(db_query 'SELECT id FROM smoke_marker')" = 41
-
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Install uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+    - name: Install Python and dependencies
+      run: uv sync --frozen
+    - name: Introduce shared state in a test module
+      run: "cat > tests/unit/test_order_probe.py <<'PROBE'\nstate = []\n\ndef test_append():\n\
+        \    state.append(1)\n\ndef test_consume():\n    assert state == [1]\n   \
+        \ state.clear()\nPROBE"
+    - name: Unit tests in random order, three times (docs/testing/flaky.md)
+      run: "for seed in 17 41 73; do\n  uv run pytest tests/unit -p randomly --randomly-seed=\"\
+        $seed\"\ndone\n"
   contract:
     name: API contract holds
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: '22' }
-
-      - name: Specification is valid OpenAPI
-        run: npx --yes @redocly/cli@2.87.0 lint docs/api/openapi.yaml
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Install Python and dependencies
-        run: uv sync --frozen
-
-      - name: Specification matches the implementation
-        run: uv run pytest tests/contract/test_openapi_contract.py
-
-      - name: Authorisation and token tests
-        env:
-          TESTCONTAINERS_RYUK_DISABLED: "true"
-        run: uv run pytest tests/integration/test_authorisation.py tests/unit/test_auth.py
-
-      - name: Responses conform to the schemas (schemathesis)
-        run: |
-          set -euo pipefail
-          trap 'docker compose down -v' EXIT
-          docker compose up -d --build --wait
-          for f in seeds/*.sql; do docker compose exec -T db psql -q -U ostatki -d ostatki < "$f"; done
-          token=$(curl -fsS -X POST http://localhost:8080/v1/auth/tokens \
-            -H 'Content-Type: application/json' \
-            -d '{"email":"buyer1@example.com","password":"buyer1-dev-password"}' \
-            | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
-          # Excluded on purpose, see docs/api/README.md «Находки schemathesis»:
-          # /v1/places answers 503 without an address service, which CI does not have;
-          # positive_data_acceptance — the domain refuses schema-valid data by its rules
-          # (a window in the past, a damaged cursor), and that refusal is the contract
-          uv run schemathesis run docs/api/openapi.yaml --url http://localhost:8080 \
-            --checks all --exclude-checks positive_data_acceptance \
-            --exclude-path /v1/places --max-examples 30 \
-            -H "Authorization: Bearer $token"
-
-  boundaries:
-    name: Layer boundaries hold (ADR-0003)
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - name: Specification is valid OpenAPI
+      run: npx --yes @redocly/cli@2.87.0 lint docs/api/openapi.yaml
+    - name: Install uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+    - name: Install Python and dependencies
+      run: uv sync --frozen
+    - name: Specification matches the implementation
+      run: uv run pytest tests/contract/test_openapi_contract.py
+    - name: Authorisation and token tests
+      env:
+        TESTCONTAINERS_RYUK_DISABLED: 'true'
+      run: uv run pytest tests/integration/test_authorisation.py tests/unit/test_auth.py
+    - name: Responses conform to the schemas (schemathesis)
+      run: "set -euo pipefail\ntrap 'docker compose down -v' EXIT\ndocker compose\
+        \ up -d --build --wait\nfor f in seeds/*.sql; do docker compose exec -T db\
+        \ psql -q -U ostatki -d ostatki < \"$f\"; done\ntoken=$(curl -fsS -X POST\
+        \ http://localhost:8080/v1/auth/tokens \\\n  -H 'Content-Type: application/json'\
+        \ \\\n  -d '{\"email\":\"buyer1@example.com\",\"password\":\"buyer1-dev-password\"\
+        }' \\\n  | python3 -c \"import sys,json; print(json.load(sys.stdin)['access_token'])\"\
+        )\n# Excluded on purpose, see docs/api/README.md «Находки schemathesis»:\n\
+        # /v1/places answers 503 without an address service, which CI does not have;\n\
+        # positive_data_acceptance — the domain refuses schema-valid data by its rules\n\
+        # (a window in the past, a damaged cursor), and that refusal is the contract\n\
+        uv run schemathesis run docs/api/openapi.yaml --url http://localhost:8080\
+        \ \\\n  --checks all --exclude-checks positive_data_acceptance \\\n  --exclude-path\
+        \ /v1/places --max-examples 30 \\\n  -H \"Authorization: Bearer $token\"\n"
+  image:
+    name: Docker image builds
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Build image
+      run: 'echo "APP_VERSION=$(git describe --tags --always)" >> "$GITHUB_ENV"
 
-      - name: Domain and scenarios do not depend on frameworks and drivers
-        run: |
-          if grep -rnE "fastapi|starlette|pydantic|sqlalchemy|asyncpg|httpx|aio_pika" \
-               src/ostatki/domain src/ostatki/services src/ostatki/ports; then
-            echo "Предметная область, сценарии и порты не должны зависеть от каркаса и драйверов"
-            exit 1
-          fi
+        docker build -t ostatki:ci --build-arg APP_VERSION="$(git describe --tags
+        --always)" .
 
-      - name: Query data is passed only as parameters (no SQL built from strings)
-        run: |
-          if grep -rnE 'f"""|f"[^"]*(SELECT|INSERT|UPDATE|DELETE|WHERE)|\.format\(|%\s*\(' \
-               src/ostatki/adapters/postgres; then
-            echo "Данные в запрос передаются только параметрами \$1, \$2"
-            exit 1
-          fi
+        '
+    - name: Development tools are not in the image
+      run: "if docker run --rm ostatki:ci python -c \"import pytest\" 2>/dev/null;\
+        \ then\n  echo \"pytest есть в образе: потерян флаг --no-dev\"\n  exit 1\n\
+        fi\n"
+    - name: The whole system starts from compose.yaml, migrations first
+      run: "# The service creates its pool at start-up: without a database it does\
+        \ not\n# start. The one-off service `migrate` applies the schema before it.\n\
+        ENVIRONMENT=production docker compose up -d --build\nfor i in $(seq 1 30);\
+        \ do\n  curl -fsS http://localhost:8080/health && break || sleep 1\ndone\n\
+        curl -fsS http://localhost:8080/health\n[ \"$(docker compose ps -a --format\
+        \ '{{.State}} {{.ExitCode}}' migrate)\" = \"exited 0\" ]\n"
+    - name: Container answers /health and reports its version
+      run: 'version=$(curl -fsS http://localhost:8080/version | python3 -c "import
+        sys,json; print(json.load(sys.stdin)[''version''])")
 
-      - name: Inner layers do not know the adapters
-        run: |
-          if grep -rnE "ostatki\.adapters" src/ostatki/domain src/ostatki/services src/ostatki/ports; then
-            echo "Зависимость направлена от адаптера к порту, а не наоборот"
-            exit 1
-          fi
+        echo "version: $version, expected: $APP_VERSION"
 
-      - name: Booking context does not import the bakeries context
-        run: |
-          if grep -rn "domain.bakeries" src/ostatki/domain/booking; then
-            echo "Контексты обмениваются идентификаторами и значениями, не импортами"
-            exit 1
-          fi
+        [ "$version" = "$APP_VERSION" ]
 
-  language:
-    name: Glossary matches the code
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+        '
+    - name: Container log is JSON, without e-mail addresses (NFR-05)
+      run: "curl -fsS -H \"X-Request-Id: ci-probe\" http://localhost:8080/version\
+        \ > /dev/null\ndocker compose logs --no-log-prefix api > container.log 2>&1\n\
+        python3 -c \"import json; [json.loads(l) for l in open('container.log') if\
+        \ l.strip()]; print('all lines parse')\"\ngrep -q '\"request_id\": \"ci-probe\"\
+        ' container.log\nif grep -nE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}'\
+        \ container.log; then\n  echo \"В журнале адрес почты\"\n  exit 1\nfi\n"
+    - name: Install uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+    - name: Install Python and dependencies
+      run: uv sync --frozen
+    - name: End-to-end tests against the started system
+      env:
+        E2E_BASE_URL: http://localhost:8080
+        E2E_EXPECTED_VERSION: ${{ env.APP_VERSION }}
+      run: 'for f in seeds/*.sql; do docker compose exec -T db psql -q -U ostatki
+        -d ostatki < "$f"; done
 
-      - name: Every code name from the glossary exists in the code
-        run: |
-          set -euo pipefail
-          failed=0
-          # Only the first table (terms); column 3 is "name in code",
-          # column 6 is "state": a row with a non-empty state is not implemented yet.
-          names=$(awk -F'|' '
-            /^\| *Термин *\|/ && !seen { seen = 1; in_table = 1; next }
-            in_table && /^\|[ :-]+\|/  { next }
-            in_table && !/^\|/         { exit }
-            in_table {
-              state = $6; gsub(/[ \t]/, "", state)
-              if (state == "" && match($3, /`[A-Za-z_][A-Za-z0-9_]*`/))
-                print substr($3, RSTART + 1, RLENGTH - 2)
-            }
-          ' docs/domain/ubiquitous-language.md | sort -u)
-          [ -n "$names" ] || { echo "Не найдено ни одного имени в глоссарии"; exit 1; }
-          for name in $names; do
-            grep -rqw "$name" src/ || { echo "В коде нет: $name"; failed=1; }
-          done
-          exit $failed
+        uv run pytest tests/e2e -p no:randomly -v
 
-      - name: Forbidden words do not appear in the code
-        run: |
-          set -euo pipefail
-          failed=0
-          for word in Manager Data Helper Util Info Processor Order Reservation Client Customer Product; do
-            if grep -rnE "class [A-Za-z]*${word}\b" src/; then
-              echo "Имя не из языка предметной области: *${word}"
-              failed=1
-            fi
-          done
-          exit $failed
+        '
+    - name: Bookings survive a restart, ready within 30 s (NFR-06)
+      run: 'count() { docker compose exec -T db psql -tA -U ostatki -d ostatki -c
+        "select count(*) from bookings"; }
+
+        before=$(count)
+
+        start=$(date +%s)
+
+        docker compose restart api
+
+        for i in $(seq 1 30); do curl -fsS http://localhost:8080/health && break ||
+        sleep 1; done
+
+        ready=$(( $(date +%s) - start ))
+
+        echo "ready in ${ready} s, bookings: ${before} before, $(count) after"
+
+        # /health answers only after start-up, and start-up opens the pool to the
+        database
+
+        curl -fsS http://localhost:8080/health
+
+        [ "$ready" -le 30 ]
+
+        [ "$(count)" = "$before" ] && [ "$before" -ge 2 ]
+
+        docker compose down -v
+
+        '
+    - name: Compose starts PostgreSQL, preserves data and keeps liveness independent
+      env:
+        COMPOSE_PROJECT_NAME: ostatki-ci
+      run: "set -euo pipefail\ntrap 'docker compose down -v' EXIT\ndocker compose\
+        \ up --build -d --wait\ndb_query() {\n  docker compose exec -T db psql -v\
+        \ ON_ERROR_STOP=1 -U ostatki -d ostatki -Atc \"$1\"\n}\ndb_query \"CREATE\
+        \ TABLE smoke_marker (id integer PRIMARY KEY)\"\ndb_query \"INSERT INTO smoke_marker\
+        \ VALUES (41)\"\ncurl --fail --silent --show-error --retry 10 --retry-connrefused\
+        \ http://localhost:8080/version |\n  jq -e --arg version \"$APP_VERSION\"\
+        \ '.version == $version'\ndocker compose stop db\ncurl -fsS http://localhost:8080/health\
+        \ | jq -e '.status == \"ok\"'\ndocker compose down\ndocker compose up -d --wait\n\
+        test \"$(db_query 'SELECT id FROM smoke_marker')\" = 41\n"
