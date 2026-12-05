@@ -23,10 +23,18 @@ dependencies = [
 dev = [
     "asyncpg-stubs>=0.32.0",
     "httpx>=0.29.0",
+    "hypothesis>=6.170.28",
+    # mutmut 3.x changed the command line (no --paths-to-mutate, no --CI, other ids).
+    # The commands in docs/testing/ and in CI are for 2.x: keep the upper bound
+    "mutmut>=2.4,<3",
     "mypy>=2.4.1",
+    "pip-audit>=2.10.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
+    "pytest-randomly>=5.1.0",
+    "pytest-repeat>=0.9.4",
+    "pytest-xdist>=3.8.0",
     "pyyaml>=6.0.4",
     "ruff>=0.17.6",
     "schemathesis>=4.35.0",
@@ -61,6 +69,23 @@ addopts = "-q --strict-markers"
 asyncio_mode = "auto"  # async tests need no marker
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]  # tests import shared helpers: from tests.doubles import ...
+# The level of a test is its directory (docs/testing/strategy.md); tests/conftest.py
+# puts the marker on by the directory, so a test cannot sit in one level and be
+# marked as another
+markers = [
+    "unit: rules and scenarios on doubles, no external systems",
+    "integration: needs PostgreSQL in a container",
+    "contract: the description of the API against the implementation",
+    "e2e: needs the whole system started from compose.yaml (E2E_BASE_URL)",
+]
 
 [tool.coverage.run]
 branch = true
+
+[tool.mutmut]
+# mutmut 2.x (pinned >=2.4,<3: 3.x changed the command line and the ids).
+# Only the domain: it holds the rules, and its tests run in about a second —
+# a mutant is run against the unit tests, in a fixed order
+paths_to_mutate = "src/ostatki/domain/"
+tests_dir = "tests/unit/"
+runner = "python -m pytest -x -q -p no:randomly -p no:cacheprovider tests/unit"

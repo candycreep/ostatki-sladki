@@ -23,6 +23,25 @@ if TYPE_CHECKING:  # heavy imports only where the database is used
 TEST_DATABASE_URL = "postgresql://test:test@localhost:5432/test"
 TEST_JWT_SECRET = "test-secret-for-signing-tokens-0123456789"
 
+LEVELS = ("unit", "integration", "contract", "e2e")
+_DATABASE_FIXTURES = {"postgres_container", "migrated_database_url", "pool", "connection"}
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """The level of a test is the directory it lies in (docs/testing/strategy.md).
+
+    A unit test that asks for the database is an error, not a slow unit test:
+    the fast run `pytest tests/unit` must not start a container.
+    """
+    for item in items:
+        level = item.path.parent.name
+        if level not in LEVELS:
+            raise pytest.UsageError(f"{item.nodeid}: a test lies in a level directory")
+        item.add_marker(getattr(pytest.mark, level))
+        uses = _DATABASE_FIXTURES & set(getattr(item, "fixturenames", ()))
+        if level in ("unit", "contract") and uses:
+            raise pytest.UsageError(f"{item.nodeid}: a {level} test uses {sorted(uses)}")
+
 
 @pytest.fixture(autouse=True)
 def _clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

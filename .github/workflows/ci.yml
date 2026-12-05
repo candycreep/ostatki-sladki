@@ -133,18 +133,18 @@ jobs:
       - name: Tests without a database (domain, scenarios, HTTP on memory)
         run: |
           timeout 60 uv run pytest --cov=src/ostatki --cov-report= \
-            --ignore=tests/test_migrations.py --ignore-glob='tests/test_postgres_*'
+            --ignore=tests/integration/test_migrations.py --ignore-glob='tests/integration/test_postgres_*'
 
       - name: Migrations apply, roll back and apply again
         env:
           TESTCONTAINERS_RYUK_DISABLED: "true"  # the runner is thrown away anyway
-        run: timeout 60 uv run pytest tests/test_migrations.py --cov=src/ostatki --cov-append --cov-report=
+        run: timeout 60 uv run pytest tests/integration/test_migrations.py --cov=src/ostatki --cov-append --cov-report=
 
       - name: Integration tests against a real PostgreSQL (NFR-07 — at least 70 % covered)
         env:
           TESTCONTAINERS_RYUK_DISABLED: "true"
         run: |
-          timeout 60 uv run pytest tests/test_postgres_*.py \
+          timeout 60 uv run pytest tests/integration/test_postgres_*.py \
             --cov=src/ostatki --cov-append --cov-report=term-missing --cov-fail-under=70
 
   image:
@@ -268,12 +268,12 @@ jobs:
         run: uv sync --frozen
 
       - name: Specification matches the implementation
-        run: uv run pytest tests/test_openapi_contract.py
+        run: uv run pytest tests/contract/test_openapi_contract.py
 
       - name: Authorisation and token tests
         env:
           TESTCONTAINERS_RYUK_DISABLED: "true"
-        run: uv run pytest tests/test_authorisation.py tests/test_auth.py
+        run: uv run pytest tests/integration/test_authorisation.py tests/unit/test_auth.py
 
       - name: Responses conform to the schemas (schemathesis)
         run: |

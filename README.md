@@ -97,12 +97,12 @@ uv run alembic revision -m "что меняется"   # новая миграц
 ```bash
 uv run pytest                                               # весь набор
 uv run pytest --cov=src/ostatki --cov-report=term-missing   # с покрытием; порог в конвейере — 70 %
-uv run pytest --ignore=tests/test_migrations.py --ignore-glob='tests/test_postgres_*'   # без базы и без Docker
+uv run pytest --ignore=tests/integration/test_migrations.py --ignore-glob='tests/integration/test_postgres_*'   # без базы и без Docker
 ```
 
 Тесты не читают ни переменные окружения машины, ни ваш `.env`: каждый идёт в пустом временном каталоге с явными настройками (`tests/conftest.py`).
 
-Два слоя тестов. Предметная логика, сценарии и HTTP идут на хранилище в памяти, без базы, за доли секунды. Интеграционные тесты (`tests/test_postgres_*.py`, `tests/test_migrations.py`) поднимают PostgreSQL 17 в контейнере через Testcontainers — нужен работающий Docker. Контейнер один на весь прогон, миграции применяются один раз, изоляция между тестами хранилища — откатом транзакции.
+Два слоя тестов. Предметная логика, сценарии и HTTP идут на хранилище в памяти, без базы, за доли секунды. Интеграционные тесты (`tests/integration/test_postgres_*.py`, `tests/integration/test_migrations.py`) поднимают PostgreSQL 17 в контейнере через Testcontainers — нужен работающий Docker. Контейнер один на весь прогон, миграции применяются один раз, изоляция между тестами хранилища — откатом транзакции.
 
 ### Проверки качества
 
