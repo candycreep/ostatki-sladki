@@ -1,5 +1,6 @@
 """Who is asking, how often, and the headers of every answer."""
 
+import math
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -55,7 +56,7 @@ class SlidingWindow:
         while hits and hits[0] <= now - self._window:
             hits.popleft()
         if len(hits) >= self._limit:
-            raise TooManyRequests(retry_after=max(1, int(hits[0] + self._window - now) + 1))
+            raise TooManyRequests(retry_after=max(1, math.ceil(hits[0] + self._window - now)))
         hits.append(now)
 
 
