@@ -197,3 +197,20 @@ def test_new_buyer_can_book(api: TestClient) -> None:
     offer = publish(api)
 
     assert book(api, offer["id"], new_buyer(api)).status_code == 201
+
+
+def test_pickup_attempts_are_limited(api: TestClient) -> None:
+    headers = auth(api, "seller@kolosok.example.com")
+    path = f"/v1/bakeries/{KOLOSOK}/pickups"
+    for _ in range(10):
+        assert api.post(path, json={"pickup_code": "AAAAAA"}, headers=headers).status_code == 404
+    response = api.post(path, json={"pickup_code": "AAAAAA"}, headers=headers)
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+
+
+def test_registration_attempts_are_limited(api: TestClient) -> None:
+    body = {"email": "buyer1@example.com", "password": "long-enough-password"}
+    for _ in range(5):
+        assert api.post("/v1/accounts", json=body).status_code == 409
+    assert api.post("/v1/accounts", json=body).status_code == 429

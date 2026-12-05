@@ -33,7 +33,22 @@ def _auth(client: httpx.Client, email: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
-def _publish(client: httpx.Client, bundle_count: int) -> dict[str, object]:
+@pytest.fixture(scope="module")
+def sessions() -> dict[str, dict[str, str]]:
+    """Sign in once per account, as a client does during a session."""
+    with _client() as client:
+        return {
+            email: _auth(client, email)
+            for email in (
+                "admin@kolosok.example.com",
+                "buyer1@example.com",
+                "buyer2@example.com",
+                "seller@kolosok.example.com",
+            )
+        }
+
+
+def _publish(client: httpx.Client, bundle_count: int, headers: dict[str, str]) -> dict[str, object]:
     start = (datetime.now(OMSK) + timedelta(days=1)).replace(
         hour=19, minute=0, second=0, microsecond=0
     )
@@ -48,7 +63,7 @@ def _publish(client: httpx.Client, bundle_count: int) -> dict[str, object]:
             "pickup_starts_at": start.isoformat(),
             "pickup_ends_at": (start + timedelta(minutes=90)).isoformat(),
         },
-        headers=_auth(client, "admin@kolosok.example.com"),
+        headers=headers,
     )
     assert response.status_code == 201, response.text
     offer: dict[str, object] = response.json()
@@ -68,20 +83,20 @@ def test_service_is_up_protected_and_reports_its_version() -> None:
     assert anonymous.headers["X-Content-Type-Options"] == "nosniff"
 
 
-def test_buyer_books_and_the_bakery_sees_the_booking() -> None:
+def test_buyer_books_and_the_bakery_sees_the_booking(sessions: dict[str, dict[str, str]]) -> None:
     """The main path through every part: publish, find nearby, book, the day of the bakery."""
     with _client() as client:
-        offer = _publish(client, bundle_count=3)
+        offer = _publish(client, 3, sessions["admin@kolosok.example.com"])
         nearby = client.get("/v1/offers", params={"lat": 54.985, "lon": 73.367, "radius_m": 2000})
         booked = client.post(
             "/v1/bookings",
             json={"offer_id": offer["id"], "bundle_count": 2},
-            headers=_auth(client, "buyer1@example.com"),
+            headers=sessions["buyer1@example.com"],
         )
         day = client.get(
             f"/v1/bakeries/{KOLOSOK}/bookings",
             params={"date": str(offer["pickup_starts_at"])[:10]},
-            headers=_auth(client, "seller@kolosok.example.com"),
+            headers=sessions["seller@kolosok.example.com"],
         )
 
     assert offer["id"] in {item["offer"]["id"] for item in nearby.json()["items"]}
@@ -90,11 +105,13 @@ def test_buyer_books_and_the_bakery_sees_the_booking() -> None:
     assert day.json()["to_collect"] >= 2
 
 
-def test_two_bookings_of_the_last_bundle_at_once_give_201_and_409() -> None:
+def test_two_bookings_of_the_last_bundle_at_once_give_201_and_409(
+    sessions: dict[str, dict[str, str]],
+) -> None:
     """NFR-04 through the network, two connections, the pool of the started service."""
     with _client() as client:
-        offer = _publish(client, bundle_count=1)
-        buyers = [_auth(client, "buyer1@example.com"), _auth(client, "buyer2@example.com")]
+        offer = _publish(client, 1, sessions["admin@kolosok.example.com"])
+        buyers = [sessions["buyer1@example.com"], sessions["buyer2@example.com"]]
 
     def book(headers: dict[str, str]) -> int:
         with _client() as own:

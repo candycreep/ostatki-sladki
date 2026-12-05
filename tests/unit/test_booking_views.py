@@ -23,7 +23,6 @@ START = datetime(2030, 10, 14, 19, 0, tzinfo=OMSK_ZONE)
 WINDOW = PickupWindow(START, START + timedelta(minutes=90))
 BEFORE = START.replace(hour=18)
 KOLOSOK = BakeryId("kolosok")
-CODES = iter(f"A7K3{a}{b}" for a in "ABCDEFGH" for b in "ABCDEFGH")
 
 
 def _booking(
@@ -35,7 +34,7 @@ def _booking(
         bakery_id=KOLOSOK,
         buyer_id=BuyerId(owner),
         bundle_count=count,
-        pickup_code=PickupCode(next(CODES)),
+        pickup_code=PickupCode("A7K3AB"),
         window=window,
         created_at=START.replace(hour=12) + timedelta(minutes=number),
     )

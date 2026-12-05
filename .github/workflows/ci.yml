@@ -178,16 +178,17 @@ jobs:
       - name: Install Python and dependencies
         run: uv sync --frozen
 
-      # Threshold 5: no known vulnerability in the dependencies (the project itself is
-      # not on PyPI: --skip-editable). --strict: a package that cannot be audited fails
+      # Audit the frozen third-party dependencies, including the development group.
       - name: Dependency vulnerabilities
-        run: uv run pip-audit --strict --skip-editable
+        run: |
+          uv export --frozen --no-emit-project --no-hashes --no-header -o /tmp/ostatki-deps.txt
+          uv run pip-audit --strict --no-deps --disable-pip -r /tmp/ostatki-deps.txt
 
       # Threshold 6: a secret committed once stays in the history after its removal
       - name: Secrets in the whole history
         run: |
           docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 \
-            git /repo --config /repo/.gitleaks.toml --redact --verbose
+            git /repo --log-opts="--all" --config /repo/.gitleaks.toml --redact --verbose
 
       # Rule check 1: a Must requirement with code has a check; every file and test the
       # matrix names exists
@@ -295,6 +296,7 @@ jobs:
           ready=$(( $(date +%s) - start ))
           echo "ready in ${ready} s, bookings: ${before} before, $(count) after"
           # /health answers only after start-up, and start-up opens the pool to the database
+          curl -fsS http://localhost:8080/health
           [ "$ready" -le 30 ]
           [ "$(count)" = "$before" ] && [ "$before" -ge 2 ]
           docker compose down -v

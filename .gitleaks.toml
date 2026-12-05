@@ -1,0 +1,4 @@
+title = "Ostatki repository secret scan"
+
+[extend]
+useDefault = true
