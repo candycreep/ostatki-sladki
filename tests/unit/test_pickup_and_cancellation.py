@@ -11,6 +11,8 @@ from datetime import datetime, timedelta
 import pytest
 
 from ostatki.adapters.in_memory import InMemoryBookingRepository, InMemoryOfferRepository
+from ostatki.domain.access.errors import RoleNotAllowed
+from ostatki.domain.access.model import Requester
 from ostatki.domain.booking import errors
 from ostatki.domain.booking.ids import BakeryId, BookingId, BuyerId, OfferId
 from ostatki.domain.booking.model import (
@@ -24,7 +26,7 @@ from ostatki.domain.booking.model import (
 )
 from ostatki.services.cancellation import BuyerCancellation
 from ostatki.services.pickup import IssueByCode
-from tests.doubles import OMSK_ZONE, FixedClock, staff
+from tests.doubles import OMSK_ZONE, FixedClock, buyer, staff
 
 START = datetime(2030, 10, 14, 19, 0, tzinfo=OMSK_ZONE)  # window 19:00-20:30
 KOLOSOK, KHLEBNITSA = BakeryId("kolosok"), BakeryId("khlebnitsa")
@@ -201,3 +203,73 @@ async def test_late_cancellation_changes_nothing(world: World) -> None:
 
     assert (await world.bookings.get(booking.id)) == booking
     assert await world.remaining() == 4
+
+
+# --- FR-05 as a decision table (docs/testing/test-design.md § 3) ----------------------------
+#
+# Conditions: who enters the code, the shape of the code, whose bakery the booking is
+# in, the state of the booking at the moment of entry. Expectations come from AC-05.*
+# and NFR-02, not from the code. Rows 3, 4, 8 and 11 had no test before lab 5.
+
+ADMIN = staff("kolosok", "admin", account="admin-1")
+OTHER_STAFF = staff("khlebnitsa", "seller", account="seller-2")
+IN_WINDOW, BEFORE_WINDOW = START.replace(minute=12), START.replace(hour=18)
+
+
+@pytest.mark.parametrize(
+    ("who", "entered", "booking_in", "state", "expected"),
+    [
+        (SELLER, "a7k3pq", KOLOSOK, "created", BookingStatus.ISSUED),
+        (ADMIN, "A7K3PQ", KOLOSOK, "created", BookingStatus.ISSUED),
+        (buyer(), "A7K3PQ", KOLOSOK, "created", RoleNotAllowed),
+        (OTHER_STAFF, "A7K3PQ", KOLOSOK, "created", errors.BakeryNotFound),
+        (SELLER, "A7K3P", KOLOSOK, "created", errors.InvalidPickupCode),
+        (SELLER, "B8M4RS", KOLOSOK, "created", errors.BookingNotFound),
+        (SELLER, "A7K3PQ", KHLEBNITSA, "created", errors.BookingNotFound),
+        (SELLER, "A7K3PQ", KOLOSOK, "before-window", errors.PickupNotStarted),
+        (SELLER, "A7K3PQ", KOLOSOK, "issued", errors.AlreadyIssued),
+        (SELLER, "A7K3PQ", KOLOSOK, "not-collected", errors.BookingNotCollected),
+        (SELLER, "A7K3PQ", KOLOSOK, "cancelled", errors.BookingNotFound),
+    ],
+    ids=[
+        "seller-issues",
+        "admin-issues",
+        "buyer-403",
+        "other-bakery-staff-404",
+        "malformed-422",
+        "unknown-404",
+        "code-of-other-bakery-404",
+        "before-window-409",
+        "issued-409",
+        "not-collected-409",
+        "cancelled-code-freed-404",
+    ],
+)
+async def test_issue_by_code_decision_table(
+    world: World,
+    who: Requester,
+    entered: str,
+    booking_in: BakeryId,
+    state: str,
+    expected: BookingStatus | type[Exception],
+) -> None:
+    booking = await world.booking("A7K3PQ", bakery=booking_in)
+    if state == "issued":
+        world.clock.moment = START
+        await world.issue().issue(booking_in, "A7K3PQ", staff(booking_in, account="seller-0"))
+    if state == "cancelled":
+        await world.cancellation().cancel(booking.id, BuyerId("buyer-1"))
+    world.clock.moment = {
+        "before-window": BEFORE_WINDOW,
+        "not-collected": START + timedelta(minutes=90),
+    }.get(state, IN_WINDOW)
+    stored_before = await world.bookings.get(booking.id)
+
+    if isinstance(expected, BookingStatus):
+        issued = await world.issue().issue(KOLOSOK, entered, who)
+        assert issued.status is expected
+        assert issued.issued is not None and issued.issued.by == who.account_id
+    else:
+        with pytest.raises(expected):
+            await world.issue().issue(KOLOSOK, entered, who)
+        assert await world.bookings.get(booking.id) == stored_before  # nothing changed

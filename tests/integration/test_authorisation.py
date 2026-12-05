@@ -5,8 +5,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from ostatki.adapters.http.problems import TooManyRequests
-from ostatki.adapters.http.protection import SlidingWindow
 from ostatki.adapters.security.tokens import JwtAccessTokens
 from ostatki.domain.access.model import AccountId, Requester, Role
 from tests.api_helpers import (
@@ -201,10 +199,18 @@ def test_new_buyer_can_book(api: TestClient) -> None:
     assert book(api, offer["id"], new_buyer(api)).status_code == 201
 
 
-@pytest.mark.parametrize(("elapsed", "seconds"), [(0, 60), (1, 59), (59, 1), (59.5, 1)])
-def test_retry_after_is_the_remaining_window_rounded_up(elapsed: float, seconds: int) -> None:
-    window = SlidingWindow(limit=1, window_seconds=60)
-    window.hit("counter", now=0)
-    with pytest.raises(TooManyRequests) as error:
-        window.hit("counter", now=elapsed)
-    assert error.value.retry_after == seconds
+def test_pickup_attempts_are_limited(api: TestClient) -> None:
+    headers = auth(api, "seller@kolosok.example.com")
+    path = f"/v1/bakeries/{KOLOSOK}/pickups"
+    for _ in range(10):
+        assert api.post(path, json={"pickup_code": "AAAAAA"}, headers=headers).status_code == 404
+    response = api.post(path, json={"pickup_code": "AAAAAA"}, headers=headers)
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+
+
+def test_registration_attempts_are_limited(api: TestClient) -> None:
+    body = {"email": "buyer1@example.com", "password": "long-enough-password"}
+    for _ in range(5):
+        assert api.post("/v1/accounts", json=body).status_code == 409
+    assert api.post("/v1/accounts", json=body).status_code == 429

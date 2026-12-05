@@ -11,7 +11,7 @@ from ostatki.adapters.in_memory import InMemoryAccounts, InMemoryRefreshTokens
 from ostatki.adapters.security.passwords import Argon2Passwords
 from ostatki.adapters.security.tokens import JwtAccessTokens
 from ostatki.domain.access import errors
-from ostatki.domain.access.model import AccountId, Membership, Requester, Role
+from ostatki.domain.access.model import AccountId, AccountKind, Email, Membership, Requester, Role
 from ostatki.services.auth_service import AuthService
 from tests.doubles import FixedClock, SequentialIds
 
@@ -153,9 +153,51 @@ async def test_disabled_account_cannot_refresh() -> None:
         await service.refresh(pair.refresh_token)
 
 
-@pytest.mark.parametrize("password", ["short", "x" * 257], ids=["7-chars", "257-chars"])
-async def test_password_length_is_bounded(password: str) -> None:
-    with pytest.raises(errors.WeakPassword):
-        await _service(InMemoryAccounts(), InMemoryRefreshTokens()).register_buyer(
-            "buyer@example.com", password
-        )
+@pytest.mark.parametrize(
+    ("length", "accepted"),
+    [(7, False), (8, True), (9, True), (255, True), (256, True), (257, False)],
+    ids=["7-chars", "8-chars", "9-chars", "255-chars", "256-chars", "257-chars"],
+)
+async def test_password_length_is_bounded(length: int, accepted: bool) -> None:
+    """From 8 to 256 characters, three values at each boundary.
+
+    Until lab 5 the case named «7-chars» held «short» — 5 characters: the boundary
+    itself was never tried, and the mutant 8 → 9 lived (docs/testing/metrics.md)."""
+    service = _service(InMemoryAccounts(), InMemoryRefreshTokens())
+    if accepted:
+        account = await service.register_buyer("buyer@example.com", "x" * length)
+        assert account.kind is AccountKind.BUYER
+    else:
+        with pytest.raises(errors.WeakPassword):
+            await service.register_buyer("buyer@example.com", "x" * length)
+
+
+@pytest.mark.parametrize(
+    ("email", "accepted"),
+    [
+        ("a@" + "b" * 248 + ".ru", True),
+        ("a@" + "b" * 249 + ".ru", True),
+        ("a@" + "b" * 250 + ".ru", False),
+        ("  Buyer@Example.COM ", True),
+        ("buyer.example.com", False),
+        ("buyer@", False),
+        ("bu yer@example.com", False),
+    ],
+    ids=["253-chars", "254-chars", "255-chars", "case-and-spaces", "no-at", "no-domain", "space"],
+)
+def test_email_shape_and_length(email: str, accepted: bool) -> None:
+    """At most 254 characters (RFC 5321), one @ with something on each side; stored
+    in lower case without spaces — two spellings are one account."""
+    if accepted:
+        assert str(Email(email)) == email.strip().lower()
+    else:
+        with pytest.raises(errors.InvalidEmail):
+            Email(email)
+
+
+@pytest.mark.parametrize(
+    ("role", "staff"),
+    [(Role.BUYER, False), (Role.ADMIN, True), (Role.SELLER, True)],
+)
+def test_staff_are_the_admin_and_the_seller(role: Role, staff: bool) -> None:
+    assert Requester(AccountId("a-1"), role, None, "s").is_staff is staff

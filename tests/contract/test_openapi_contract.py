@@ -7,6 +7,8 @@ import yaml
 
 from ostatki.app import create_app
 from ostatki.config import Settings
+from ostatki.domain.access.model import AccountKind, Role
+from ostatki.domain.booking.model import BookingStatus, OfferStatus
 from tests.database import ROOT
 
 IGNORED = {"/health", "/version"}  # service paths: outside the API and its version
@@ -102,3 +104,23 @@ def test_request_models_reject_unknown_fields() -> None:
     requests = [n for n in schemas if n.startswith("New") or n.endswith(("Request", "Credentials"))]
     assert requests
     assert all(schemas[n].get("additionalProperties") is False for n in requests), requests
+
+
+def test_names_of_states_and_roles_are_those_of_the_contract() -> None:
+    """The strings the client reads and the database stores are part of the contract.
+
+    Found by mutation testing (docs/testing/metrics.md): a state renamed in the domain
+    left every unit test green — the tests compare members, not their names.
+    """
+    schemas = _contract()["components"]["schemas"]
+
+    def values(*path: str) -> list[str]:
+        node: Any = schemas
+        for step in path:
+            node = node[step]
+        return list(node["enum"])
+
+    assert [s.value for s in BookingStatus] == values("BookingStatus")
+    assert [s.value for s in OfferStatus] == values("Offer", "properties", "status")
+    assert [r.value for r in Role] == values("CurrentAccount", "properties", "role")
+    assert [k.value for k in AccountKind] == values("Account", "properties", "kind")

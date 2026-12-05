@@ -13,12 +13,16 @@ TIMEOUT_SECONDS = 2.0
 
 
 class NominatimPlaces:
-    def __init__(self, base_url: str) -> None:
+    def __init__(self, base_url: str, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._base_url = base_url.rstrip("/")
+        # A seam for the tests: the answers of the service without the network
+        self._transport = transport
 
     async def find(self, query: str) -> Place | None:
         try:
-            async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
+            async with httpx.AsyncClient(
+                timeout=TIMEOUT_SECONDS, transport=self._transport
+            ) as client:
                 response = await client.get(
                     f"{self._base_url}/search",
                     params={"q": query, "format": "jsonv2", "limit": 1},
@@ -27,12 +31,13 @@ class NominatimPlaces:
                 )
                 response.raise_for_status()
                 found = response.json()
-        except (httpx.HTTPError, ValueError) as error:
+            if not found:
+                return None
+            first = found[0]
+            return Place(first["display_name"], float(first["lat"]), float(first["lon"]))
+        except (httpx.HTTPError, ValueError, LookupError, TypeError) as error:
+            # An answer of another shape is the service failing too, not our 500
             raise PlacesUnavailable("the address service does not answer") from error
-        if not found:
-            return None
-        first = found[0]
-        return Place(first["display_name"], float(first["lat"]), float(first["lon"]))
 
 
 class UnconfiguredPlaces:

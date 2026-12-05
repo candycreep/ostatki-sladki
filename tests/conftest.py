@@ -23,6 +23,25 @@ if TYPE_CHECKING:  # heavy imports only where the database is used
 TEST_DATABASE_URL = "postgresql://test:test@localhost:5432/test"
 TEST_JWT_SECRET = "test-secret-for-signing-tokens-0123456789"
 
+LEVELS = ("unit", "integration", "contract", "e2e")
+_DATABASE_FIXTURES = {"postgres_container", "migrated_database_url", "pool", "connection"}
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """The level of a test is the directory it lies in (docs/testing/strategy.md).
+
+    A unit test that asks for the database is an error, not a slow unit test:
+    the fast run `pytest tests/unit` must not start a container.
+    """
+    for item in items:
+        level = item.path.parent.name
+        if level not in LEVELS:
+            raise pytest.UsageError(f"{item.nodeid}: a test lies in a level directory")
+        item.add_marker(getattr(pytest.mark, level))
+        uses = _DATABASE_FIXTURES & set(getattr(item, "fixturenames", ()))
+        if level in ("unit", "contract") and uses:
+            raise pytest.UsageError(f"{item.nodeid}: a {level} test uses {sorted(uses)}")
+
 
 @pytest.fixture(autouse=True)
 def _clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -116,8 +135,22 @@ async def connection(pool: "asyncpg.Pool") -> AsyncIterator["Connection"]:
             await transaction.rollback()
 
 
+@pytest_asyncio.fixture(loop_scope="session")
+async def empty_catalog(pool: "asyncpg.Pool") -> None:
+    """A test through the API starts with no offers and no bookings.
+
+    API tests commit: the service has its own pool, a test cannot roll it back.
+    Without this, lists gathered what earlier tests left — the nearby list is cut
+    at 50 offers, and a repeated run lost the new offer behind older ones at the
+    same distance (docs/testing/flaky.md). Bakeries and accounts of the seeds stay.
+    """
+    await pool.execute("TRUNCATE booking_status_changes, bookings, offers, idempotency_keys")
+
+
 @pytest.fixture
-def database_settings(settings: Settings, migrated_database_url: str, pool: object) -> Settings:
+def database_settings(
+    settings: Settings, migrated_database_url: str, pool: object, empty_catalog: None
+) -> Settings:
     """The service on the test database; `pool` has loaded the seeds."""
     return settings.model_copy(update={"database_url": migrated_database_url})
 

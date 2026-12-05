@@ -1,0 +1,19 @@
+title = "Ostatki repository secret scan"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Published refresh-token examples in the OpenAPI document"
+condition = "AND"
+paths = ['''^docs/api/openapi\.yaml$''']
+regexes = [
+  '''^3k9Q2c1M0lZb3VyIHJlZnJlc2ggdG9rZW4gaXMgcmFuZG9t$''',
+  '''^bmV3IHJlZnJlc2ggdG9rZW4sIHRoZSBvbGQgb25lIGlzIGdvbmU$''',
+]
+
+[[allowlists]]
+description = "Fixed length-validation fixture, including the former test path"
+condition = "AND"
+paths = ['''^tests/(unit/)?test_config\.py$''']
+regexes = ['''^a-long-enough-secret-for-signing-0123456789$''']

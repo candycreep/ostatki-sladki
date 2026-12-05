@@ -31,7 +31,7 @@
 2. `npx @redocly/cli lint docs/api/openapi.yaml`
 3. Проверка по правилам совместимости выше
 4. Изменение несовместимо — новая версия пути `/v2/…`; у старой — заголовок `Deprecation` и срок поддержки в описании
-5. Реализация; затем `uv run pytest tests/test_openapi_contract.py` и `schemathesis`
+5. Реализация; затем `uv run pytest tests/contract/test_openapi_contract.py` и `schemathesis`
 6. Запрос на слияние: какие операции затронуты и совместимо ли изменение
 
 ## Решения
