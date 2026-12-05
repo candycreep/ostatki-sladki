@@ -182,3 +182,27 @@ def test_contraction_rollback_brings_authors_and_reasons_back(empty_database_url
         ("cancelled_by_buyer", None, "a0000000-0000-4000-8000-000000000001", None),
         ("issued", "a0000000-0000-4000-8000-000000000012", None, None),
     ]
+
+
+def test_contract_removes_only_the_three_legacy_columns(empty_database_url: str) -> None:
+    config = alembic_config(empty_database_url)
+
+    async def booking_columns() -> set[str]:
+        conn = await asyncpg.connect(empty_database_url)
+        try:
+            rows = await conn.fetch(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'bookings'"
+            )
+            return {row["column_name"] for row in rows}
+        finally:
+            await conn.close()
+
+    command.upgrade(config, "0004")
+    before = asyncio.run(booking_columns())
+    legacy = {"issued_by", "cancelled_by", "cancel_reason"}
+    assert legacy <= before
+    command.upgrade(config, "0005")
+    assert asyncio.run(booking_columns()) == before - legacy
+    command.downgrade(config, "0004")
+    assert asyncio.run(booking_columns()) == before
