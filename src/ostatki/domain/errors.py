@@ -3,3 +3,7 @@
 
 class DomainError(Exception):
     """A rule of the domain was not satisfied."""
+
+
+class StorageUnavailable(Exception):
+    """Temporary loss of the transactional store."""

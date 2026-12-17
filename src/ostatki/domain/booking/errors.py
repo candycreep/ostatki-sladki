@@ -199,3 +199,7 @@ class PlaceNotFound(DomainError):
 
 class PlacesUnavailable(DomainError):
     """The address service does not answer."""
+
+
+class MissingReason(DomainError):
+    """The bakery must tell the buyer why the booking was withdrawn."""

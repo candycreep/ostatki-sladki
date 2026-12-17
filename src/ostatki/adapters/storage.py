@@ -37,6 +37,7 @@ from ostatki.ports.catalog import BookingLedger, OfferCatalog
 from ostatki.ports.idempotency import IdempotencyKeys
 from ostatki.ports.pickup_points import PickupPoints
 from ostatki.ports.repositories import BookingRepository, OfferRepository
+from ostatki.services.after_commit import AfterCommit
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +50,7 @@ class Repositories:
     keys: IdempotencyKeys
     # Lists of the API are read from PostgreSQL only: the memory storage serves the
     # tests of the scenarios and of the service skeleton, which do not read lists
+    events: AfterCommit = field(default_factory=AfterCommit)
     catalog: OfferCatalog | None = None
     ledger: BookingLedger | None = None
 
