@@ -9,7 +9,7 @@ sent (scope="function"). So the client never sees 201 for a booking that was
 not committed, and an error in the handler rolls everything back.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 from typing import Annotated
 
@@ -28,7 +28,7 @@ from ostatki.services.offer_service import OfferService
 from ostatki.services.pickup import IssueByCode
 
 
-async def get_repositories(request: Request) -> AsyncIterator[Repositories]:
+async def get_repositories(request: Request) -> AsyncGenerator[Repositories]:
     storage: Storage = request.app.state.storage
     async with storage.session() as repositories:
         yield repositories

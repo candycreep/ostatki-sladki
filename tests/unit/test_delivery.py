@@ -5,9 +5,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from aio_pika.abc import AbstractIncomingMessage
+from aiosmtplib.errors import SMTPRecipientRefused, SMTPRecipientsRefused, SMTPResponseException
 from redis.exceptions import ConnectionError as CacheOffline
 
 from ostatki.adapters.rabbit import INVALIDATE, NOTIFY, RabbitPublisher, message
+from ostatki.adapters.smtp import SmtpNotices
 from ostatki.adapters.valkey import ValkeyProcessed
 from ostatki.domain.events import CANCELLED, CREATED, PUBLISHED, WITHDRAWN, Event
 from ostatki.ports.events import PermanentFailure, TemporaryFailure
@@ -21,6 +23,8 @@ def delivery(event: Event) -> MagicMock:
     incoming.body = message(event).body
     incoming.message_id = event.event_id
     incoming.type = event.kind
+    incoming.exchange = "ostatki.events"
+    incoming.routing_key = event.kind
     incoming.headers = {}
     return incoming
 
@@ -143,3 +147,55 @@ async def test_publish_failure_does_not_reverse_an_already_committed_booking() -
     await buffer.flush(bus)
     await buffer.flush(bus)
     bus.publish.assert_awaited_once()
+
+
+async def test_dedup_store_outage_defers_delivery_without_calling_the_handler() -> None:
+    marks, exchange, handler = AsyncMock(), AsyncMock(), AsyncMock()
+    marks.claim.side_effect = TemporaryFailure("processing records unavailable")
+    event = Event(CREATED, "b")
+    with patch("ostatki.workers.consumer.asyncio.sleep", new_callable=AsyncMock):
+        await Consumer(NOTIFY, exchange, marks, handler, 3)(delivery(event))
+    handler.assert_not_awaited()
+    sent = exchange.publish.await_args
+    assert sent.kwargs["routing_key"] == NOTIFY
+    assert sent.args[0].headers["attempt"] == 2
+
+
+async def test_rolled_back_session_discards_the_buffer() -> None:
+    from fastapi import Request
+
+    from ostatki.adapters.http.dependencies import get_repositories
+    from tests.doubles import memory_storage
+
+    request = MagicMock(spec=Request)
+    request.app.state.storage = memory_storage()
+    request.app.state.bus = AsyncMock()
+    session = get_repositories(request)
+    repositories = await anext(session)
+    repositories.events.record(Event(CREATED, "rollback"))
+    with pytest.raises(RuntimeError, match="rollback"):
+        await session.athrow(RuntimeError("rollback"))
+    request.app.state.bus.publish.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (SMTPResponseException(450, "mailbox busy"), TemporaryFailure),
+        (SMTPResponseException(550, "rejected"), PermanentFailure),
+        (
+            SMTPRecipientsRefused([SMTPRecipientRefused(451, "busy", "a@example.org")]),
+            TemporaryFailure,
+        ),
+        (
+            SMTPRecipientsRefused([SMTPRecipientRefused(550, "unknown", "a@example.org")]),
+            PermanentFailure,
+        ),
+        (ConnectionError(), TemporaryFailure),
+    ],
+)
+async def test_smtp_classifies_temporary_and_permanent_refusals(
+    error: Exception, expected: type[Exception]
+) -> None:
+    with patch("ostatki.adapters.smtp.aiosmtplib.send", side_effect=error), pytest.raises(expected):
+        await SmtpNotices("mailpit", 1025).send("a@example.org", "subject", "body", "event-1")

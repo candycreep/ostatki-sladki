@@ -1,4 +1,4 @@
-"""Public event envelope. Personal data and pickup codes stay in storage."""
+"""Broker envelope. Email addresses and pickup codes stay in storage."""
 
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime

@@ -25,6 +25,10 @@ def decode(delivery: AbstractIncomingMessage) -> Event:
         raise PermanentFailure("event_id_mismatch")
     if not isinstance(body["kind"], str) or not isinstance(body["subject_id"], str):
         raise PermanentFailure("invalid_envelope")
+    if delivery.type and body["kind"] != delivery.type:
+        raise PermanentFailure("event_type_mismatch")
+    if delivery.exchange and delivery.routing_key != body["kind"]:
+        raise PermanentFailure("routing_key_mismatch")
     payload = body.get("payload", {})
     if not isinstance(payload, dict) or not all(isinstance(v, str) for v in payload.values()):
         raise PermanentFailure("invalid_payload")
