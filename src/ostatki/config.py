@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import AnyHttpUrl, Field, PostgresDsn, SecretStr
+from pydantic import AmqpDsn, AnyHttpUrl, Field, PostgresDsn, RedisDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["debug", "info", "warning", "error"]
@@ -35,6 +35,13 @@ class Settings(BaseSettings):
     # Required: no default. A service started without it must refuse to run
     # instead of silently connecting to a database nobody meant.
     database_url: PostgresDsn
+    broker_url: AmqpDsn
+    cache_url: RedisDsn
+    cache_ttl_seconds: int = Field(default=5, ge=1, le=60)
+    smtp_host: str = Field(default="mailpit", min_length=1)
+    smtp_port: int = Field(default=1025, ge=1, le=65535)
+    max_attempts: int = Field(default=3, ge=1, le=10)
+    prefetch: int = Field(default=8, ge=1, le=100)
 
     # Required, no default: with a known default anyone could sign tokens.
     # SecretStr prints as stars, so logging the settings does not leak it.

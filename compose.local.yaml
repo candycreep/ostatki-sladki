@@ -2,6 +2,17 @@
 # docker compose -f compose.yaml -f compose.local.yaml up -d db
 # Порт 55432, а не 5432: на машине разработчика 5432 часто занят своим PostgreSQL.
 services:
+  broker:
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+  cache:
+    ports:
+      - "127.0.0.1:6379:6379"
+  mailpit:
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
   db:
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:${LOCAL_DB_PORT:-55432}:5432"

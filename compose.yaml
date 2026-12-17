@@ -5,13 +5,20 @@ name: ostatki
 
 services:
   api:
-    build:
+    build: &build
       context: .
       args:
         APP_VERSION: ${APP_VERSION:-0.0.0-dev}
     ports:
-      - "8080:8080"
-    environment:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8080}:8080"
+    environment: &environment
+      BROKER_URL: amqp://ostatki:${BROKER_PASSWORD:-local-rabbit}@broker:5672/
+      CACHE_URL: redis://cache:6379/0
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-5}
+      MAX_ATTEMPTS: ${MAX_ATTEMPTS:-3}
+      PREFETCH: ${PREFETCH:-8}
       # Хост — имя службы db: внутри сети Compose localhost — это сам контейнер
       DATABASE_URL: postgresql://ostatki:ostatki@db:5432/ostatki
       # Только для локального окружения; на стенде секрет приходит извне
@@ -20,6 +27,8 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       PORT: 8080
     depends_on:
+      broker: { condition: service_started }
+      cache: { condition: service_started }
       # Схема применена до старта: сервис создаёт пул при старте и сразу работает с ней
       migrate:
         condition: service_completed_successfully
@@ -30,6 +39,47 @@ services:
       retries: 10
       start_period: 5s
     restart: unless-stopped
+
+  worker:
+    build: *build
+    environment: *environment
+    command: ["python", "-m", "ostatki.workers"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      broker: { condition: service_healthy }
+      cache: { condition: service_started }
+      mailpit: { condition: service_started }
+    restart: unless-stopped
+    stop_grace_period: 25s
+
+  broker:
+    image: rabbitmq:4-management-alpine
+    hostname: broker
+    environment:
+      RABBITMQ_DEFAULT_USER: ostatki
+      RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:-local-rabbit}
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+
+  cache:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--appendonly", "yes"]
+    volumes:
+      - cachedata:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.27
 
   # Разовая служба: применяет миграции и завершается. Схему меняют только миграции
   migrate:
@@ -68,3 +118,5 @@ services:
 
 volumes:
   pgdata:
+  rabbitdata:
+  cachedata:

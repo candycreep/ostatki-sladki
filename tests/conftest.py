@@ -54,6 +54,8 @@ def _clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
+    monkeypatch.setenv("BROKER_URL", "amqp://localhost:5672/")
+    monkeypatch.setenv("CACHE_URL", "redis://localhost:6379/0")
     monkeypatch.chdir(tmp_path)
     # A test that built an application bound the log to its own captured output;
     # the next test starts with the log on its own output, not on a closed one
@@ -71,6 +73,8 @@ def settings() -> Settings:
         environment="test",
         log_level="warning",
         app_version="0.0.0-test",
+        broker_url="amqp://localhost:5672/",  # type: ignore[arg-type]
+        cache_url="redis://localhost:6379/0",  # type: ignore[arg-type]
         database_url=TEST_DATABASE_URL,  # type: ignore[arg-type]
         jwt_secret=TEST_JWT_SECRET,  # type: ignore[arg-type]
     )
