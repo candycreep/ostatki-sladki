@@ -13,7 +13,13 @@ COPY src/ ./src/
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-editable
 
 FROM base AS runtime
-RUN useradd --create-home --uid 10001 appuser
+# Apply security updates shipped since the base was published. The runtime
+# cannot install Python packages and does not need pip's bundled dependencies.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall -y pip \
+    && rm -rf /usr/local/lib/python3.13/ensurepip \
+    && useradd --create-home --uid 10001 appuser
 COPY --from=builder /app/.venv ./.venv
 COPY alembic.ini ./
 COPY migrations/ ./migrations/
