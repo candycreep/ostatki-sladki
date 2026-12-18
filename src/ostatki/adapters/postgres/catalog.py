@@ -92,6 +92,14 @@ class PostgresOfferCatalog:
         rows = await self._connection.fetch(_NEARBY, latitude, longitude, now, radius_m, limit)
         return [_listing(row, with_distance=True) for row in rows]
 
+    async def cards(self, ids: set[OfferId]) -> dict[OfferId, OfferListing]:
+        if not ids:
+            return {}
+        rows = await self._connection.fetch(
+            _LISTING + " WHERE o.id = ANY($3::uuid[])", 0.0, 0.0, [as_uuid(key) for key in ids]
+        )
+        return {OfferId(str(row["id"])): _listing(row) for row in rows}
+
     async def card(self, offer_id: OfferId) -> OfferListing | None:
         key = as_uuid(offer_id)
         row = await self._connection.fetchrow(_CARD, 0.0, 0.0, key) if key else None

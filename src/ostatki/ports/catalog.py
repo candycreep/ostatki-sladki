@@ -32,6 +32,10 @@ class Position:
 
 
 class OfferCatalog(Protocol):
+    async def cards(self, ids: set[OfferId]) -> dict[OfferId, OfferListing]:
+        """Fetch all display details for one page in a single trip."""
+        ...
+
     async def nearby(
         self, latitude: float, longitude: float, radius_m: int | None, now: datetime, limit: int
     ) -> list[OfferListing]:

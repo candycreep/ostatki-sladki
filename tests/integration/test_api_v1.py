@@ -52,6 +52,12 @@ def test_booking_is_created_with_a_code_and_found_at_its_location(api: TestClien
     assert created.status_code == 201
     assert len(created.json()["pickup_code"]) == 6
     assert location.json() == created.json()
+    listed = api.get("/v1/bookings", headers=buyer).json()["items"][0]
+    for item in (created.json(), listed):
+        assert item["offer_title"] == offer["title"]
+        assert item["bakery_name"] == offer["bakery"]["name"]
+        assert item["pickup_address"] == offer["bakery"]["address"]
+        assert item["unit_price_kopecks"] == offer["reduced_price_kopecks"]
     assert api.get(f"/v1/offers/{offer['id']}").json()["remaining"] == 2
 
 

@@ -22,6 +22,8 @@ def test_only_the_bakery_admin_can_withdraw_without_returning_bundles(api: TestC
     response = api.post(path, json=body, headers=admin)
     assert response.status_code == 201
     assert response.json()["reason"] == body["reason"]
+    listed = api.get("/v1/bookings", headers=buyer).json()["items"]
+    assert listed[0]["cancellation_reason"] == body["reason"]
     assert api.get(f"/v1/offers/{offer['id']}").json()["remaining"] == 2
     conflict = api.post(f"/v1/bookings/{booking['id']}/cancellation", headers=buyer)
     assert conflict.status_code == conflict.json()["status"] == 409
