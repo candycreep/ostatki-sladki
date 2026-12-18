@@ -17,7 +17,8 @@ fi
 stack() {
     docker compose --env-file "$secrets" -f compose.yaml -f compose.demo.yaml "$@"
 }
-stack up -d --build --wait
+stack up -d --build --wait api db cache mailpit broker
+stack up -d --build --no-deps worker
 stack exec -T db psql -v ON_ERROR_STOP=1 -q -U ostatki -d ostatki < seeds/01_bakeries.sql
 # Keep an independent random password for each demo user. Load a fresh demo only.
 accounts=.env.6a-accounts

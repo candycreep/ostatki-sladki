@@ -31,7 +31,8 @@ stack up -d --wait broker cache mailpit db
 TEST_BROKER_URL=amqp://ostatki:local-rabbit@127.0.0.1:5672/ \
 TEST_CACHE_URL=redis://127.0.0.1:6379/1 \
   uv run --frozen pytest tests/integration/test_resilience.py -v
-stack up -d "${build[@]}" --wait
+stack up -d "${build[@]}" --wait api db cache mailpit broker
+stack up -d "${build[@]}" --no-deps worker
 for seed in seeds/*.sql; do
   stack exec -T db psql -X -q -v ON_ERROR_STOP=1 -U ostatki -d ostatki < "$seed"
 done

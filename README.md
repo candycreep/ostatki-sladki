@@ -38,6 +38,8 @@
 
 ## Как запустить
 
+Для поставки из GHCR см. [развёртывание и откат](docs/runbooks/deploy.md), [разбор сбоев](docs/runbooks/troubleshooting.md) и [замеры](docs/architecture/deployment-notes.md).
+
 Для ЛР 6А есть [инструкция для сервера](docs/runbooks/async.md). Команда `bash scripts/start_async_demo.sh` создаёт изолированный учебный стенд с собственными учётными данными и доступом через SSH-туннель. Для локальной разработки подходят команды ниже.
 
 ### Требования
@@ -69,7 +71,8 @@ uv run python -m ostatki         # API на http://localhost:8080
 
 ```bash
 cp .env.example .env             # если ещё не создан: Compose берёт из него LOG_LEVEL, ENVIRONMENT, APP_VERSION
-docker compose up -d --build --wait  # api, db, broker, cache, mailpit, worker и разовый migrate
+docker compose up -d --build --wait api db cache mailpit broker
+docker compose up -d --build --no-deps worker
 docker compose exec -T db psql -U ostatki -d ostatki < seeds/01_bakeries.sql
 docker compose exec -T db psql -U ostatki -d ostatki < seeds/02_accounts.sql
 curl -s http://localhost:8080/health

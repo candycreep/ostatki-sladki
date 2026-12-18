@@ -281,7 +281,8 @@ jobs:
       - name: Runtime invariants
         run: |
           docker image ls ostatki:ci
-          test "$(docker image inspect -f '{{.Size}}' ostatki:ci)" -le 350000000
+          size=$(docker image ls ostatki:ci --format '{{.Size}}')
+          python -c 'import sys; size=sys.argv[1]; assert size.endswith("MB") and float(size[:-2]) <= 350, size' "$size"
           test "$(docker run --rm ostatki:ci id -u)" = 10001
           docker run --rm ostatki:ci sh -euc '
             for tool in uv uvx pytest ruff mypy; do
@@ -360,7 +361,7 @@ jobs:
         run: |
           set -euo pipefail
           trap 'docker compose down -v' EXIT
-          docker compose up --no-build -d --wait
+          docker compose up --no-build -d --wait api db cache mailpit broker
           db_query() {
             docker compose exec -T db psql -v ON_ERROR_STOP=1 -U ostatki -d ostatki -Atc "$1"
           }
@@ -371,7 +372,7 @@ jobs:
           docker compose stop db
           curl -fsS http://localhost:8080/health | jq -e '.status == "ok"'
           docker compose down
-          docker compose up --no-build -d --wait
+          docker compose up --no-build -d --wait api db cache mailpit broker
           test "$(db_query 'SELECT id FROM smoke_marker')" = 41
 
   contract:
@@ -411,7 +412,7 @@ jobs:
         run: |
           set -euo pipefail
           trap 'docker compose down -v' EXIT
-          docker compose up -d --no-build --wait
+          docker compose up -d --no-build --wait api db cache mailpit broker
           for f in seeds/*.sql; do docker compose exec -T db psql -q -U ostatki -d ostatki < "$f"; done
           token=$(curl -fsS -X POST http://localhost:8080/v1/auth/tokens \
             -H 'Content-Type: application/json' \

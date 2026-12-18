@@ -1,0 +1,24 @@
+flowchart LR
+  subgraph gh["GitHub"]
+    pr["PR: тесты и контракт"] --> check["Сборка API один раз<br/>Trivy, размер, UID, Alembic"]
+    check --> artifact["Артефакт с ID образа"]
+    artifact --> integration["Проверка системы и отказов"]
+    integration -->|зелёный push в develop| registry[("GHCR<br/>api:sha-…")]
+    deploy["Deploy вручную<br/>staging, одна операция"] -->|проверка метки| registry
+  end
+  subgraph stand["Учебный сервер · Docker Compose"]
+    rollout["deploy.sh"] -->|до смены версии| migrate["Alembic"]
+    migrate --> db[("PostgreSQL 17")]
+    rollout --> api["API · UID 10001"]
+    rollout --> worker["Worker · UID 10001"]
+    api --> db
+    worker --> db
+    api --> broker[("RabbitMQ 4")]
+    broker --> worker
+    api --> cache[("Valkey 8")]
+    worker --> cache
+    worker --> mail["Mailpit"]
+  end
+  deploy -->|SSH, закреплённый ключ| rollout
+  registry -->|pull одной версии| rollout
+  deploy -->|проверка /version| api
