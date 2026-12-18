@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Run in a private release directory on the stand. Compose project and data span releases.
+set -euo pipefail
+tag=${1:?expected sha tag}
+migrate=${2:?expected true or false}
+log=${DEPLOY_LOG:-../deployments.log}
+record_result() {
+  result=$?
+  printf '%s tag=%s migrate=%s exit=%s\n' "$(date -u +%FT%TZ)" "$tag" "$migrate" "$result" >> "$log"
+}
+trap record_result EXIT
+[[ "$tag" =~ ^sha-[0-9a-f]{7}$ ]]
+[[ "$migrate" == true || "$migrate" == false ]]
+export IMAGE_TAG="$tag"
+stack() { docker compose --env-file .env -f compose.prod.yaml "$@"; }
+stack config -q
+stack pull api worker
+stack up -d --wait --wait-timeout 100 db cache broker mailpit
+if [[ "$migrate" == true ]]; then
+  stack run --no-deps --rm -T api alembic upgrade head
+fi
+stack up -d --no-deps api worker
+for attempt in {1..45}; do
+  if stack exec -T api python -c '
+import json, sys, urllib.request
+with urllib.request.urlopen("http://localhost:8080/version", timeout=2) as response:
+    assert json.load(response)["version"] == sys.argv[1]
+' "$tag" 2>/dev/null && stack ps --status running --services | grep -qx worker; then
+    exit 0
+  fi
+  sleep 2
+done
+echo "New release did not become available" >&2
+exit 1
