@@ -531,3 +531,27 @@ jobs:
           docker tag ostatki:ci "$image"
           docker push "$image"
           docker image inspect "$image" --format '{{index .RepoDigests 0}}' >> "$GITHUB_STEP_SUMMARY"
+
+  delivery-baseline:
+    name: Compare 6A and 6B with one Trivy database
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/SCRUM-46-delivery'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: ./.github/actions/load-image
+        with:
+          expected: ${{ needs.build.outputs.image_id }}
+      - name: Count unfiltered findings on both images
+        run: |
+          mkdir /tmp/before
+          git archive 30c7a3508539cf4ab6b72f1fb0fad8ec2199931d | tar -x -C /tmp/before
+          docker build -t ostatki:before /tmp/before
+          docker run --rm -v ostatki-trivy:/root/.cache aquasec/trivy:0.53.0 image --download-db-only
+          for image in ostatki:before ostatki:ci; do
+            docker image ls "$image" --format '{{.Size}}'
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v ostatki-trivy:/root/.cache \
+              aquasec/trivy:0.53.0 image --skip-db-update --scanners vuln --severity HIGH,CRITICAL \
+              --format json "$image" | jq '[.Results[].Vulnerabilities[]?] | group_by(.Severity) | map({severity:.[0].Severity,count:length,ids:map(.VulnerabilityID)|unique})'
+          done
