@@ -12,7 +12,7 @@ COPY README.md ./
 COPY src/ ./src/
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-editable
 
-FROM base AS runtime
+FROM base AS patched
 # Apply security updates shipped since the base was published. The runtime
 # cannot install Python packages and does not need pip's bundled dependencies.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
@@ -20,6 +20,12 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && python -m pip uninstall -y pip \
     && rm -rf /usr/local/lib/python3.13/ensurepip \
     && useradd --create-home --uid 10001 appuser
+# Copy the merged filesystem. Removed pip files and superseded packages must
+# not travel in underlying layers of the distributed image.
+FROM scratch AS runtime
+COPY --from=patched / /
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/app/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+WORKDIR /app
 COPY --from=builder /app/.venv ./.venv
 COPY alembic.ini ./
 COPY migrations/ ./migrations/
