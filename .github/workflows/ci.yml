@@ -170,8 +170,14 @@ jobs:
     name: Async delivery and fault recovery
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    needs: build
+    env:
+      CHECKED_IMAGE: 'yes'
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/load-image
+        with:
+          expected: ${{ needs.build.outputs.image_id }}
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -235,31 +241,63 @@ jobs:
           uv run mutmut results
           uv run python scripts/mutation_score.py 70
 
+  build:
+    name: Build API artifact
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.build.outputs.tag }}
+      image_id: ${{ steps.build.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build once and record immutable image ID
+        id: build
+        run: |
+          tag="sha-${GITHUB_SHA::7}"
+          docker build -t ostatki:ci --build-arg APP_VERSION="$tag" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "id=$(docker image inspect -f '{{.Id}}' ostatki:ci)" >> "$GITHUB_OUTPUT"
+          docker save ostatki:ci | gzip -1 > /tmp/api.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api-image
+          path: /tmp/api.tar.gz
+          compression-level: 0
+          retention-days: 2
+
   image:
     name: Docker image builds
     runs-on: ubuntu-latest
+    needs: build
+    env:
+      APP_VERSION: ${{ needs.build.outputs.version }}
+      COMPOSE_FILE: compose.yaml:compose.ci.yaml
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/load-image
         with:
-          fetch-depth: 0  # tags are needed for git describe
-
-      - name: Build image
+          expected: ${{ needs.build.outputs.image_id }}
+      - name: Runtime invariants
         run: |
-          echo "APP_VERSION=$(git describe --tags --always)" >> "$GITHUB_ENV"
-          docker build -t ostatki:ci --build-arg APP_VERSION="$(git describe --tags --always)" .
-
-      - name: Development tools are not in the image
-        run: |
-          if docker run --rm ostatki:ci python -c "import pytest" 2>/dev/null; then
-            echo "pytest есть в образе: потерян флаг --no-dev"
-            exit 1
-          fi
+          docker image ls ostatki:ci
+          test "$(docker image inspect -f '{{.Size}}' ostatki:ci)" -le 350000000
+          test "$(docker run --rm ostatki:ci id -u)" = 10001
+          docker run --rm ostatki:ci sh -euc '
+            for tool in uv uvx pytest ruff mypy; do
+              if command -v "$tool"; then exit 1; fi
+            done
+            test -f alembic.ini
+            alembic heads | grep "(head)"
+          '
+      - name: Trivy vulnerability gate
+        run: bash scripts/scan_image.sh ostatki:ci
 
       - name: The whole system starts from compose.yaml, migrations first
         run: |
           # The service creates its pool at start-up: without a database it does not
           # start. The one-off service `migrate` applies the schema before it.
-          ENVIRONMENT=production docker compose up -d --build
+          ENVIRONMENT=production docker compose up -d --no-build
           for i in $(seq 1 30); do
             curl -fsS http://localhost:8080/health && break || sleep 1
           done
@@ -322,7 +360,7 @@ jobs:
         run: |
           set -euo pipefail
           trap 'docker compose down -v' EXIT
-          docker compose up --build -d --wait
+          docker compose up --no-build -d --wait
           db_query() {
             docker compose exec -T db psql -v ON_ERROR_STOP=1 -U ostatki -d ostatki -Atc "$1"
           }
@@ -333,14 +371,20 @@ jobs:
           docker compose stop db
           curl -fsS http://localhost:8080/health | jq -e '.status == "ok"'
           docker compose down
-          docker compose up -d --wait
+          docker compose up --no-build -d --wait
           test "$(db_query 'SELECT id FROM smoke_marker')" = 41
 
   contract:
     name: API contract holds
     runs-on: ubuntu-latest
+    needs: build
+    env:
+      COMPOSE_FILE: compose.yaml:compose.ci.yaml
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/load-image
+        with:
+          expected: ${{ needs.build.outputs.image_id }}
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
 
@@ -367,7 +411,7 @@ jobs:
         run: |
           set -euo pipefail
           trap 'docker compose down -v' EXIT
-          docker compose up -d --build --wait
+          docker compose up -d --no-build --wait
           for f in seeds/*.sql; do docker compose exec -T db psql -q -U ostatki -d ostatki < "$f"; done
           token=$(curl -fsS -X POST http://localhost:8080/v1/auth/tokens \
             -H 'Content-Type: application/json' \
@@ -457,3 +501,33 @@ jobs:
             fi
           done
           exit $failed
+
+  publish:
+    name: Publish checked image
+    needs: [build, requirements, decisions, diagrams, backend, async-resilience, quality, image, contract, boundaries, language, mutation]
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') &&
+      needs.image.result == 'success' && needs.contract.result == 'success' &&
+      needs.quality.result == 'success' && needs.async-resilience.result == 'success' &&
+      needs.backend.result == 'success'
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/load-image
+        with:
+          expected: ${{ needs.build.outputs.image_id }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push exact image and record digest
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/api:$VERSION"
+          docker tag ostatki:ci "$image"
+          docker push "$image"
+          docker image inspect "$image" --format '{{index .RepoDigests 0}}' >> "$GITHUB_STEP_SUMMARY"

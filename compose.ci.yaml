@@ -1,0 +1,8 @@
+# Loaded from the checked image artifact. Always combine with --no-build.
+services:
+  api:
+    image: ostatki:ci
+  migrate:
+    image: ostatki:ci
+  worker:
+    image: ostatki:ci
