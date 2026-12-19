@@ -8,7 +8,7 @@ flowchart TB
     operator["Оператор платформы<br/><i>человек: команда</i>"]
 
     subgraph boundary["Остатки сладки"]
-        web["Браузерное приложение<br/><i>контейнер: JavaScript, Vue 3, Vite</i><br/>Поиск рядом, бронь, кабинет пекарни<br/><b>ЛР 8</b>"]
+        web["Браузерное приложение<br/><i>контейнер: JavaScript, Vue 3, Vite</i><br/>Поиск рядом, бронь, кабинет пекарни"]
         api["Сервис API<br/><i>контейнер: Python 3.13, FastAPI</i><br/>Все контексты: правила брони и выдачи, пекарни, вход"]
         db[("База данных<br/><i>контейнер: PostgreSQL 17</i><br/>Пекарни, предложения, брони, учётные записи")]
         broker[("Брокер сообщений<br/><i>контейнер: RabbitMQ 4</i><br/>События предложений и броней")]
@@ -26,7 +26,7 @@ flowchart TB
     admin -->|"HTTPS"| web
     seller -->|"HTTPS"| web
     operator -->|"командная строка<br/>в контейнере api"| api
-    web -->|"вызывает<br/>JSON поверх HTTPS"| api
+    web -->|"nginx /api<br/>JSON поверх HTTP"| api
     api -->|"читает и пишет<br/>SQL поверх TCP"| db
     api -->|"запрашивает координаты адреса<br/>JSON поверх HTTPS"| geo
     api -->|"публикует OfferPublished, BookingCreated,<br/>BookingCancelled, BookingWithdrawn<br/>AMQP"| broker
