@@ -1,0 +1,15 @@
+# Optional staging client. Use with compose.prod.yaml after an 8.x image is published.
+services:
+  frontend:
+    image: ${WEB_REPO:?}:${IMAGE_TAG:?}
+    ports: ["127.0.0.1:${WEB_PORT:-8090}:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+    mem_limit: 96m
+    cpus: 0.5
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_healthy}

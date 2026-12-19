@@ -55,7 +55,8 @@ async def create_booking(
         response.headers["Location"] = f"/v1/bookings/{booking.id}"
     else:
         response.status_code = status.HTTP_200_OK  # AC-03.7: the first result, again
-    return BookingOut.of(booking, now)
+    offers = await views.offers_for([booking])
+    return BookingOut.of(booking, now, offers[booking.offer_id])
 
 
 @router.get("/bookings", response_model=BookingPageOut)
@@ -67,14 +68,18 @@ async def list_my_bookings(
 ) -> BookingPageOut:
     page, next_cursor = await views.mine(requester, limit, cursor)
     now = SystemClock().now()
-    return BookingPageOut(items=[BookingOut.of(b, now) for b in page], next_cursor=next_cursor)
+    offers = await views.offers_for(page)
+    return BookingPageOut(
+        items=[BookingOut.of(b, now, offers[b.offer_id]) for b in page], next_cursor=next_cursor
+    )
 
 
 @router.get("/bookings/{booking_id}", response_model=BookingOut)
 async def get_booking(booking_id: UUID, requester: Authenticated, views: Views) -> BookingOut:
     """The target of Location. Ownership is checked in the scenario, not here."""
     booking = await views.one(requester, BookingId(str(booking_id)))
-    return BookingOut.of(booking, SystemClock().now())
+    offers = await views.offers_for([booking])
+    return BookingOut.of(booking, SystemClock().now(), offers[booking.offer_id])
 
 
 @router.post(
@@ -86,10 +91,12 @@ async def cancel_booking(
     booking_id: UUID,
     response: Response,
     requester: Authenticated,
+    views: Views,
     cancellation: Annotated[BuyerCancellation, Depends(get_cancellation)],
 ) -> BookingOut:
     buyer = require_buyer(requester)
     result = await cancellation.cancel(BookingId(str(booking_id)), buyer)
     if result.repeated:
         response.status_code = status.HTTP_200_OK  # AC-06.4
-    return BookingOut.of(result.booking, SystemClock().now())
+    offers = await views.offers_for([result.booking])
+    return BookingOut.of(result.booking, SystemClock().now(), offers[result.booking.offer_id])

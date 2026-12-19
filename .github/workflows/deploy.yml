@@ -5,6 +5,10 @@ on:
       image_tag:
         description: Checked API version (sha-123abcd)
         required: true
+      include_web:
+        description: Deploy the matching web image (available from lab 8)
+        type: boolean
+        default: true
       migrate:
         description: Apply migrations before rollout (disable for rollback)
         type: boolean
@@ -23,6 +27,7 @@ jobs:
     timeout-minutes: 15
     env:
       TAG: ${{ inputs.image_tag }}
+      INCLUDE_WEB: ${{ inputs.include_web }}
       MIGRATE: ${{ inputs.migrate }}
       STAND_URL: ${{ vars.STAND_URL }}
       DEST: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
@@ -46,13 +51,22 @@ jobs:
           umask 077
           repo="ghcr.io/${GITHUB_REPOSITORY,,}/api"
           docker manifest inspect "$repo:$TAG" >/dev/null
+          web="ghcr.io/${GITHUB_REPOSITORY,,}/web"
+          if [[ "$INCLUDE_WEB" == true ]]; then
+            docker manifest inspect "$web:$TAG" >/dev/null
+          fi
           test -n "$SETTINGS"
           printf '%s\n' "$SETTINGS" > .env
           if grep -Ev '^(DATABASE_URL|BROKER_URL|CACHE_URL|JWT_SECRET|SMTP_HOST|SMTP_PORT|POSTGRES_DB|POSTGRES_USER|POSTGRES_PASSWORD|BROKER_USER|BROKER_PASSWORD|STAND_PORT)=[^[:space:]]+$|^$' .env >/dev/null; then
             echo 'Unexpected key or invalid line in STAGING_ENV'; exit 1
           fi
           printf 'IMAGE_REPO=%s\nIMAGE_TAG=%s\n' "$repo" "$TAG" >> .env
-          docker compose --env-file .env -f compose.prod.yaml config -q
+          if [[ "$INCLUDE_WEB" == true ]]; then
+            printf 'WEB_REPO=%s\n' "$web" >> .env
+            docker compose --env-file .env -f compose.prod.yaml -f compose.web.yaml config -q
+          else
+            docker compose --env-file .env -f compose.prod.yaml config -q
+          fi
       - name: Pin SSH identity and host key
         env:
           KEY: ${{ secrets.DEPLOY_KEY }}
@@ -63,25 +77,31 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy
           printf '%s\n' "$HOST_KEYS" > ~/.ssh/known_hosts
           printf '%s\n' 'Host *' '  IdentityFile ~/.ssh/id_deploy' '  IdentitiesOnly yes' '  StrictHostKeyChecking yes' '  BatchMode yes' '  ConnectTimeout 15' > ~/.ssh/config
+          # Expand runner-provided release coordinates before SSH.
+          # shellcheck disable=SC2029
           ssh "$DEST" "umask 077; mkdir -p '$RELEASE'"
           echo 'CONNECTED=yes' >> "$GITHUB_ENV"
       - name: Stage private configuration, pull, migrate and start
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          scp .env compose.prod.yaml scripts/deploy.sh "$DEST:$RELEASE/"
+          scp .env compose.prod.yaml compose.web.yaml scripts/deploy.sh "$DEST:$RELEASE/"
+          # Expand runner-provided release coordinates before SSH.
+          # shellcheck disable=SC2029
           printf '%s' "$TOKEN" | ssh "$DEST" "
             set -eu
             cd '$RELEASE'
             export DOCKER_CONFIG=\$(mktemp -d)
             trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf -- \"\$DOCKER_CONFIG\"' EXIT
             docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin
-            DEPLOY_LOG=../../rollouts.log bash deploy.sh '$TAG' '$MIGRATE'
+            DEPLOY_LOG=../../rollouts.log bash deploy.sh '$TAG' '$MIGRATE' '$INCLUDE_WEB'
           "
       - name: Verify external version
         run: |
           curl --fail --silent --show-error --max-time 10 --retry 4 --retry-all-errors \
             "${STAND_URL%/}/version" | jq -e --arg tag "$TAG" '.version == $tag'
+          # Expand runner-provided release coordinates before SSH.
+          # shellcheck disable=SC2029
           ssh "$DEST" "cd ostatki && ln -sfn 'releases/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT' current"
       - name: Record outcome
         if: always()
@@ -89,7 +109,7 @@ jobs:
           RESULT: ${{ job.status }}
         run: |
           if [[ ! "$TAG" =~ ^sha-[0-9a-f]{7}$ ]]; then TAG=invalid; fi
-          line="$(date -u +%FT%TZ) tag=$TAG migrate=$MIGRATE status=$RESULT run=$GITHUB_RUN_ID"
+          line="$(date -u +%FT%TZ) tag=$TAG migrate=$MIGRATE web=$INCLUDE_WEB status=$RESULT run=$GITHUB_RUN_ID"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
           if [[ "${CONNECTED:-}" == yes ]]; then
             printf '%s\n' "$line" | ssh "$DEST" 'cat >> ostatki/deployments.log'

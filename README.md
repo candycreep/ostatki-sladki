@@ -42,6 +42,35 @@
 
 Для ЛР 6А есть [инструкция для сервера](docs/runbooks/async.md). Команда `bash scripts/start_async_demo.sh` создаёт изолированный учебный стенд с собственными учётными данными и доступом через SSH-туннель. Для локальной разработки подходят команды ниже.
 
+### Витрина и кабинет пекарни
+
+В чистом клоне с Git, Bash, curl, OpenSSL и Docker Compose v2 запустите из корня:
+
+```bash
+bash scripts/start_web_demo.sh
+```
+
+Откройте [витрину](http://127.0.0.1:8090/), [почту Mailpit](http://127.0.0.1:8025/) и [версию API через nginx](http://127.0.0.1:8090/api/version). Порты 8080, 8025 и 8090 должны быть свободны. Скрипт использует проект `ostatki-6a`, применяет миграции и загружает примеры. При повторном запуске сохраняются ранее созданные аккаунты, брони и остатки. После 20:30 по Омску новые примеры относятся к следующему дню. Пароли для первого входа на пустой базе лежат в локальном `.env.6a-accounts`. Не публикуйте его и `.env.6a`.
+
+Покупатель `buyer1@example.com` выбирает «Масляные круассаны», входит и получает код. Для проверки кабинета во втором профиле браузера войдите как `admin@kolosok.example.com` и выберите день выдачи. Отмена покупателем доступна до начала окна. В течение окна продавец `seller@kolosok.example.com` может выдать набор по коду. Снять другую активную бронь с причиной может администратор. Остановка с сохранением данных:
+
+```bash
+docker compose -p ostatki-6a --env-file .env.6a -f compose.yaml -f compose.demo.yaml down
+```
+
+Для разработки клиента нужен Node.js от 22.12. После запуска демонстрации команда `cd frontend && npm ci && npm run dev` откроет Vite с проксированием запросов к локальному API. Команды проверки из корня:
+
+```bash
+(cd frontend && npm ci && npm run schemas && git diff --exit-code -- src/api/schemas.js)
+(cd frontend && npm run lint && npm run format:check && npm test && npm run build)
+(cd frontend && npx playwright install --with-deps chromium)
+bash scripts/check_web.sh
+```
+
+Последняя команда поднимает одноразовый проект на 18750 и 18751, проверяет ответы реального API, запускает Chromium и удаляет свой проект с тестовыми данными. Для других портов задайте TEST_API_PORT и TEST_WEB_PORT. Обычный запуск `npm run test:contract` без TEST_WEB_URL пропускает тест живого поставщика. Автотесты создают брони, поэтому используйте отдельную базу.
+
+[Выбор стека](docs/adr/0008-frontend-stack.md) · [Ожидания клиента](docs/api/consumer-expectations.md) · [Доставка на стенд](docs/runbooks/deploy.md).
+
 ### Требования
 
 - [uv](https://docs.astral.sh/uv/) 0.9 или новее — менеджер зависимостей. Ставится одной командой: `curl -LsSf https://astral.sh/uv/install.sh | sh` (macOS, Linux, WSL 2)

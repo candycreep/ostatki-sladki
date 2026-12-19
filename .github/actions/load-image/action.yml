@@ -2,7 +2,7 @@ name: Load checked image
 description: Restore the single API build and verify its identity
 inputs:
   expected:
-    description: Docker image ID recorded at build time
+    description: SHA256 of the exact archive produced by the build job
     required: true
 runs:
   using: composite
@@ -15,5 +15,8 @@ runs:
       env:
         EXPECTED: ${{ inputs.expected }}
       run: |
-        docker load -i "$RUNNER_TEMP/api/api.tar.gz"
-        test "$(docker image inspect -f '{{.Id}}' ostatki:ci)" = "$EXPECTED"
+        cd "$RUNNER_TEMP/api"
+        echo "$EXPECTED  api.tar.gz" | sha256sum --check -
+        docker load -i api.tar.gz
+        # Docker image IDs differ between classic and containerd stores.
+        test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' ostatki:ci)" = "$GITHUB_SHA"
