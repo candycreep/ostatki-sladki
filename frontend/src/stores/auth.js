@@ -13,6 +13,7 @@ export const useAuth = defineStore('auth', () => {
   )
   let refreshing = null
   let epoch = 0
+  const session = () => epoch
   function forget() {
     epoch++
     access.value = null
@@ -84,5 +85,5 @@ export const useAuth = defineStore('auth', () => {
       forget()
     }
   }
-  return { access, user, staff, ready, problem, refresh, restore, login, logout }
+  return { access, user, staff, ready, problem, refresh, restore, login, logout, session }
 })

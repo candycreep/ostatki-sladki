@@ -18,6 +18,10 @@ function change(next) {
   cursor.value = next ? data.value.next_cursor : history.value.pop()
   load()
 }
+async function reconcile() {
+  issue.value = null
+  await load()
+}
 async function remove(id) {
   if (busy.value || !confirm('Отменить бронь и вернуть наборы в продажу?')) return
   busy.value = true
@@ -44,7 +48,7 @@ onMounted(() => {
   <RouterLink v-else-if="auth.user.role !== 'buyer'" to="/">Вернуться к наборам</RouterLink>
   <template v-else>
     <p role="status">{{ notice }}</p>
-    <ErrorNotice v-if="issue" :error="issue" @retry="load" />
+    <ErrorNotice v-if="issue" :error="issue" @retry="reconcile" />
     <AsyncBoundary :pending="pending" :error="error" :empty="!data?.items.length" @retry="load">
       <template #empty
         ><h2>У вас пока нет броней</h2>

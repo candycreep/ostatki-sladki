@@ -103,3 +103,30 @@ it('coalesces a double click while sending', async () => {
   await Promise.all([form.submit(1), form.submit(1)])
   expect(send).toHaveBeenCalledTimes(1)
 })
+it('does not replay a delayed booking under a new session', async () => {
+  const auth = useAuth()
+  auth.access = 'old'
+  const pending = Promise.withResolvers()
+  fetch
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  const booking = request('/bookings', { method: 'POST', body: { bundle_count: 1 } }, auth)
+  await auth.logout()
+  auth.access = 'another-user'
+  pending.resolve(json({}, 401))
+  await expect(booking).rejects.toMatchObject({ status: 401 })
+  expect(fetch.mock.calls.filter(([path]) => path.endsWith('/bookings'))).toHaveLength(1)
+})
+it('does not restore a session after logout during token rotation', async () => {
+  const auth = useAuth()
+  const pending = Promise.withResolvers()
+  fetch
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  const refreshing = auth.refresh()
+  await auth.logout()
+  pending.resolve(json(tokens))
+  await refreshing
+  expect(auth.access).toBeNull()
+  expect(localStorage.getItem('ostatki.refresh')).toBeNull()
+})

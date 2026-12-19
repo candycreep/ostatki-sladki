@@ -94,12 +94,15 @@ async function exchange(path, options) {
 
 export async function request(path, options = {}, auth, retried = false) {
   const token = auth?.access
+  const session = auth?.session()
   try {
     return await exchange(path, { ...options, token })
   } catch (error) {
     if (!auth || error.status !== 401 || retried) throw error
+    // A delayed 401 must never replay a write under a different account.
+    if (auth.session() !== session) throw error
     if (auth.access === token) await auth.refresh()
-    if (!auth.access) throw error
+    if (!auth.access || auth.session() !== session) throw error
     return request(path, options, auth, true)
   }
 }
