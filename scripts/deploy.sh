@@ -13,6 +13,12 @@ trap record_result EXIT
 [[ "$migrate" == true || "$migrate" == false ]]
 export IMAGE_TAG="$tag"
 stack() { docker compose --env-file .env -f compose.prod.yaml "$@"; }
+consumers_ready() {
+    stack exec -T broker rabbitmqctl -q list_queues name consumers | awk '
+        $1 == "ostatki.notifications" && $2 > 0 { mail=1 }
+        $1 == "ostatki.invalidate" && $2 > 0 { cache=1 }
+        END { exit !(mail && cache) }'
+}
 stack config -q
 stack pull api worker
 stack up -d --wait --wait-timeout 100 db cache broker mailpit
@@ -25,7 +31,7 @@ for attempt in {1..45}; do
 import json, sys, urllib.request
 with urllib.request.urlopen("http://localhost:8080/version", timeout=2) as response:
     assert json.load(response)["version"] == sys.argv[1]
-' "$tag" 2>/dev/null && stack ps --status running --services | grep -qx worker; then
+' "$tag" 2>/dev/null && consumers_ready; then
     exit 0
   fi
   sleep 2
