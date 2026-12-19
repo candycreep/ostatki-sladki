@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 FROM python:3.13-slim-bookworm AS base
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/app/.venv/bin:$PATH"
 WORKDIR /app
@@ -20,6 +19,10 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && python -m pip uninstall -y pip \
     && rm -rf /usr/local/lib/python3.13/ensurepip \
     && useradd --create-home --uid 10001 appuser
+# Only PostgreSQL is supported. Remove SQLite and its optional Python extension.
+RUN dpkg --purge libsqlite3-0 \
+    && rm -f /usr/local/lib/python3.13/lib-dynload/_sqlite3*.so \
+    && rm -rf /usr/local/lib/python3.13/sqlite3
 # Copy the merged filesystem. Removed pip files and superseded packages must
 # not travel in underlying layers of the distributed image.
 FROM scratch AS runtime

@@ -1,12 +1,4 @@
 # Each entry must state the affected package, decision and review deadline.
-# Bookworm: the application has no SQLite backend, sqlite shell, FTS or session input.
-# Reassess if storage changes (ADR-0006) and no later than 2027-01-15.
-CVE-2025-7458 exp:2027-01-15
-CVE-2026-11822 exp:2027-01-15
-CVE-2026-11824 exp:2027-01-15
-CVE-2026-119373 exp:2027-01-15
-CVE-2026-119379 exp:2027-01-15
-CVE-2026-119586 exp:2027-01-15
 # zlib: application does not create ZIP archives with the MiniZip API.
 CVE-2023-45853 exp:2027-01-15
 # No systemd-homed, interactive terminal or user-provided terminfo.
