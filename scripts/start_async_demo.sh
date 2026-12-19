@@ -8,6 +8,9 @@ export APP_VERSION
 APP_VERSION=$(git rev-parse --short HEAD)
 export API_BIND=127.0.0.1
 export API_PORT=${API_PORT:-8080}
+# Compose gives exported variables precedence over --env-file. A shell used
+# for QA must not replace the credentials of the persistent demo volumes.
+unset BROKER_PASSWORD JWT_SECRET
 secrets=.env.6a
 if [[ ! -f "$secrets" ]]; then
     jwt=$(openssl rand -hex 32)
@@ -57,6 +60,20 @@ async def seed():
 
 asyncio.run(seed())
 ' < <(cat "$accounts" seeds/02_accounts.sql)
+consumers_ready() {
+    stack exec -T broker rabbitmqctl -q list_queues name consumers | awk '
+        $1 == "ostatki.notifications" && $2 > 0 { mail=1 }
+        $1 == "ostatki.invalidate" && $2 > 0 { cache=1 }
+        END { exit !(mail && cache) }'
+}
+for attempt in {1..15}; do
+    if consumers_ready; then break; fi
+    if [[ "$attempt" == 15 ]]; then
+        echo "Worker is not consuming both queues. Check broker credentials and worker logs." >&2
+        exit 1
+    fi
+    sleep 1
+done
 stack ps -a
 curl -fsS "http://127.0.0.1:$API_PORT/health"
 curl -fsS "http://127.0.0.1:$API_PORT/version"
