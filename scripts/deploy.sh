@@ -19,6 +19,12 @@ if [[ "$include_web" == true ]]; then
   files+=(-f compose.web.yaml)
 fi
 stack() { docker compose --env-file .env "${files[@]}" "$@"; }
+consumers_ready() {
+    stack exec -T broker rabbitmqctl -q list_queues name consumers | awk '
+        $1 == "ostatki.notifications" && $2 > 0 { mail=1 }
+        $1 == "ostatki.invalidate" && $2 > 0 { cache=1 }
+        END { exit !(mail && cache) }'
+}
 stack config -q
 stack pull api worker
 if [[ "$include_web" == true ]]; then stack pull frontend; fi
@@ -32,7 +38,7 @@ for attempt in {1..45}; do
 import json, sys, urllib.request
 with urllib.request.urlopen("http://localhost:8080/version", timeout=2) as response:
     assert json.load(response)["version"] == sys.argv[1]
-' "$tag" 2>/dev/null && stack ps --status running --services | grep -qx worker; then
+' "$tag" 2>/dev/null && consumers_ready; then
     if [[ "$include_web" == true ]]; then
       stack up -d --no-deps --wait frontend
       stack exec -T frontend wget -qO- http://127.0.0.1/api/version | grep -Fq "$tag"
