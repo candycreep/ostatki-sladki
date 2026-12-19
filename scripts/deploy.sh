@@ -3,18 +3,25 @@
 set -euo pipefail
 tag=${1:?expected sha tag}
 migrate=${2:?expected true or false}
+include_web=${3:-false}
 log=${DEPLOY_LOG:-../deployments.log}
 record_result() {
   result=$?
-  printf '%s tag=%s migrate=%s exit=%s\n' "$(date -u +%FT%TZ)" "$tag" "$migrate" "$result" >> "$log"
+  printf '%s tag=%s migrate=%s web=%s exit=%s\n' "$(date -u +%FT%TZ)" "$tag" "$migrate" "$include_web" "$result" >> "$log"
 }
 trap record_result EXIT
 [[ "$tag" =~ ^sha-[0-9a-f]{7}$ ]]
 [[ "$migrate" == true || "$migrate" == false ]]
+[[ "$include_web" == true || "$include_web" == false ]]
 export IMAGE_TAG="$tag"
-stack() { docker compose --env-file .env -f compose.prod.yaml "$@"; }
+files=(-f compose.prod.yaml)
+if [[ "$include_web" == true ]]; then
+  files+=(-f compose.web.yaml)
+fi
+stack() { docker compose --env-file .env "${files[@]}" "$@"; }
 stack config -q
 stack pull api worker
+if [[ "$include_web" == true ]]; then stack pull frontend; fi
 stack up -d --wait --wait-timeout 100 db cache broker mailpit
 if [[ "$migrate" == true ]]; then
   stack run --no-deps --rm -T api alembic upgrade head
@@ -26,6 +33,10 @@ import json, sys, urllib.request
 with urllib.request.urlopen("http://localhost:8080/version", timeout=2) as response:
     assert json.load(response)["version"] == sys.argv[1]
 ' "$tag" 2>/dev/null && stack ps --status running --services | grep -qx worker; then
+    if [[ "$include_web" == true ]]; then
+      stack up -d --no-deps --wait frontend
+      stack exec -T frontend wget -qO- http://127.0.0.1/api/version | grep -Fq "$tag"
+    fi
     exit 0
   fi
   sleep 2
