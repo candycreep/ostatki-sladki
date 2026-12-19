@@ -1,0 +1,12 @@
+# Each entry must state the affected package, decision and review deadline.
+# zlib: application does not create ZIP archives with the MiniZip API.
+CVE-2023-45853 exp:2027-01-15
+# No systemd-homed, interactive terminal or user-provided terminfo.
+CVE-2026-16742 exp:2027-01-15
+CVE-2025-69720 exp:2027-01-15
+# No package installation, archive extraction or ACL editing on user input at runtime.
+# UID 10001 has no ownership of installed packages or the application files.
+CVE-2026-91094 exp:2027-01-15
+CVE-2026-41992 exp:2027-01-15
+CVE-2026-54369 exp:2027-01-15
+CVE-2026-9538 exp:2027-01-15

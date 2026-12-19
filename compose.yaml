@@ -1,6 +1,3 @@
-# Локальное окружение: сервис API и PostgreSQL. Службы — подмножество
-# контейнеров с диаграммы docs/architecture/c4/container.mmd; брокер и
-# обработчик событий появятся в ЛР 6А, браузерное приложение — в ЛР 8.
 name: ostatki
 
 services:
@@ -44,6 +41,7 @@ services:
     build: *build
     environment: *environment
     command: ["python", "-m", "ostatki.workers"]
+    healthcheck: { disable: true }
     depends_on:
       migrate: { condition: service_completed_successfully }
       broker: { condition: service_healthy }
@@ -87,6 +85,7 @@ services:
       context: .
       args:
         APP_VERSION: ${APP_VERSION:-0.0.0-dev}
+    healthcheck: { disable: true }
     command: ["alembic", "upgrade", "head"]
     environment:
       DATABASE_URL: postgresql://ostatki:ostatki@db:5432/ostatki

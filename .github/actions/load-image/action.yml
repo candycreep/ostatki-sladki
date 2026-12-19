@@ -1,0 +1,19 @@
+name: Load checked image
+description: Restore the single API build and verify its identity
+inputs:
+  expected:
+    description: Docker image ID recorded at build time
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: api-image
+        path: ${{ runner.temp }}/api
+    - shell: bash
+      env:
+        EXPECTED: ${{ inputs.expected }}
+      run: |
+        docker load -i "$RUNNER_TEMP/api/api.tar.gz"
+        test "$(docker image inspect -f '{{.Id}}' ostatki:ci)" = "$EXPECTED"
