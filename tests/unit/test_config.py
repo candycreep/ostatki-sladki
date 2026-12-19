@@ -197,3 +197,11 @@ def test_access_token_lifetime_is_bounded(monkeypatch: pytest.MonkeyPatch, minut
 
     with pytest.raises(ValidationError, match="access_token_ttl_minutes"):
         Settings()  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("field", ["BROKER_URL", "CACHE_URL"])
+def test_async_addresses_are_required(monkeypatch: pytest.MonkeyPatch, field: str) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_DATABASE_URL)
+    monkeypatch.delenv(field)
+    with pytest.raises(ValidationError, match=field.lower()):
+        Settings()  # type: ignore[call-arg]

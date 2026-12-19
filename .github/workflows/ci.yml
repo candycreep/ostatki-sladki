@@ -166,6 +166,19 @@ jobs:
             uv run pytest tests/unit -p randomly --randomly-seed="$seed"
           done
 
+  async-resilience:
+    name: Async delivery and fault recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Real broker, lease expiry, cache, Mailpit and service outages
+        run: bash scripts/check_async.sh
+
   quality:
     name: Quality gates
     runs-on: ubuntu-latest
@@ -377,7 +390,7 @@ jobs:
 
       - name: Domain and scenarios do not depend on frameworks and drivers
         run: |
-          if grep -rnE "fastapi|starlette|pydantic|sqlalchemy|asyncpg|httpx|aio_pika" \
+          if grep -rnE "fastapi|starlette|pydantic|sqlalchemy|asyncpg|httpx|aio_pika|aiosmtplib|redis\b|valkey\b" \
                src/ostatki/domain src/ostatki/services src/ostatki/ports; then
             echo "Предметная область, сценарии и порты не должны зависеть от каркаса и драйверов"
             exit 1

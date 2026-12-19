@@ -163,6 +163,8 @@ def test_database_password_does_not_reach_the_log(
     settings = Settings(
         environment="production",
         log_level="debug",
+        broker_url="amqp://localhost:5672/",  # type: ignore[arg-type]
+        cache_url="redis://localhost:6379/0",  # type: ignore[arg-type]
         database_url="postgresql://ostatki:s3cr3t-pass@db:5432/ostatki",  # type: ignore[arg-type]
         jwt_secret="test-secret-for-signing-tokens-0123456789",  # type: ignore[arg-type]
     )

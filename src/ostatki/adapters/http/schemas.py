@@ -65,6 +65,16 @@ class NewBookingBody(_Request):
     # buyer_id is NOT accepted: the buyer comes from the access token
 
 
+class WithdrawalBody(_Request):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class WithdrawalOut(BaseModel):
+    booking_id: str
+    reason: str
+    cancelled_at: datetime
+
+
 class PickupBody(_Request):
     pickup_code: str = Field(min_length=1, max_length=20)
 

@@ -1,0 +1,5 @@
+# Private 6A demo. Inspect captured mail using an SSH tunnel on the review machine.
+services:
+  mailpit:
+    ports:
+      - "127.0.0.1:8025:8025"

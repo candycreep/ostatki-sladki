@@ -17,6 +17,7 @@ from ostatki.domain.booking.errors import (
     BookingNotCollected,
     CancellationTooLate,
     InvalidPickupCode,
+    MissingReason,
     NonPositivePrice,
     NotEnoughBundles,
     OfferBundleCountOutOfRange,
@@ -307,6 +308,17 @@ class Booking:
             raise PickupNotStarted(self.window.starts_at)
         return replace(self, status=BookingStatus.ISSUED, issued=Issue(at=at, by=by))
 
+    def withdraw(self, *, by: StaffId, at: datetime, reason: str) -> "Booking":
+        if self.status_at(at) is not BookingStatus.CREATED:
+            raise BookingClosed(self.status_at(at))
+        if not reason.strip():
+            raise MissingReason("withdrawal requires a reason")
+        return replace(
+            self,
+            status=BookingStatus.CANCELLED_BY_BAKERY,
+            cancellation=Cancellation(at=at, by=by, reason=reason.strip()),
+        )
+
     def cancel(self, *, at: datetime) -> "Booking":
         """FR-06, И-7, И-9: the buyer cancels a created booking before the window starts."""
         status = self.status_at(at)
@@ -331,6 +343,7 @@ class BookingCreated:
     buyer_id: BuyerId
     bundle_count: int
     pickup_ends_at: datetime
+    pickup_starts_at: datetime
 
     @classmethod
     def of(cls, booking: Booking) -> "BookingCreated":
@@ -341,4 +354,5 @@ class BookingCreated:
             buyer_id=booking.buyer_id,
             bundle_count=booking.bundle_count,
             pickup_ends_at=booking.window.ends_at,
+            pickup_starts_at=booking.window.starts_at,
         )

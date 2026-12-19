@@ -9,13 +9,12 @@ sent (scope="function"). So the client never sees 201 for a booking that was
 not committed, and an error in the handler rolls everything back.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 from typing import Annotated
 
 from fastapi import Depends, Request
 
-from ostatki.adapters.logging_events import LoggingBookingEvents
 from ostatki.adapters.storage import Repositories, Storage
 from ostatki.adapters.system import SecretPickupCodes, SystemClock, UuidGenerator
 from ostatki.config import Settings, get_settings
@@ -23,16 +22,19 @@ from ostatki.ports.catalog import BookingLedger, OfferCatalog
 from ostatki.services.admission import default_booking_rules
 from ostatki.services.auth_service import AuthService
 from ostatki.services.booking_service import BookingService
-from ostatki.services.cancellation import BuyerCancellation
+from ostatki.services.cancellation import BakeryWithdrawal, BuyerCancellation
 from ostatki.services.catalog import BookingViews, OfferBrowsing, PlaceSearch
 from ostatki.services.offer_service import OfferService
 from ostatki.services.pickup import IssueByCode
 
 
-async def get_repositories(request: Request) -> AsyncIterator[Repositories]:
+async def get_repositories(request: Request) -> AsyncGenerator[Repositories]:
     storage: Storage = request.app.state.storage
     async with storage.session() as repositories:
         yield repositories
+    # UnitOfWork has now committed and returned its connection to the pool.
+    if request.app.state.bus is not None:
+        await repositories.events.flush(request.app.state.bus)
 
 
 ScenarioRepositories = Annotated[Repositories, Depends(get_repositories, scope="function")]
@@ -54,6 +56,7 @@ def get_offer_service(repositories: ScenarioRepositories) -> OfferService:
     return OfferService(
         offers=repositories.offers,
         points=repositories.points,
+        events=repositories.events,
         clock=SystemClock(),
         ids=UuidGenerator(),
     )
@@ -66,13 +69,19 @@ def get_booking_service(repositories: ScenarioRepositories) -> BookingService:
         clock=SystemClock(),
         ids=UuidGenerator(),
         codes=SecretPickupCodes(),
-        events=LoggingBookingEvents(),
+        events=repositories.events,
         rules=default_booking_rules(repositories.bookings),
     )
 
 
 def get_cancellation(repositories: ScenarioRepositories) -> BuyerCancellation:
-    return BuyerCancellation(repositories.offers, repositories.bookings, SystemClock())
+    return BuyerCancellation(
+        repositories.offers, repositories.bookings, SystemClock(), repositories.events
+    )
+
+
+def get_withdrawal(repositories: ScenarioRepositories) -> BakeryWithdrawal:
+    return BakeryWithdrawal(repositories.bookings, SystemClock(), repositories.events)
 
 
 def get_issue_by_code(repositories: ScenarioRepositories) -> IssueByCode:

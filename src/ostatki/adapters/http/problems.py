@@ -17,7 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ostatki.domain.access import errors as access
 from ostatki.domain.booking import errors as booking
-from ostatki.domain.errors import DomainError
+from ostatki.domain.errors import DomainError, StorageUnavailable
 
 PROBLEM_BASE = "https://ostatki.example/problems"
 MEDIA_TYPE = "application/problem+json"
@@ -102,7 +102,7 @@ _TABLE: list[tuple[type[DomainError], int, str, str, Extra]] = [
         409,
         "booking-closed",
         "Бронь уже завершена",
-        lambda e: {"status": str(e.status)},
+        lambda e: {"booking_status": str(e.status)},
     ),
     (
         booking.PickupCodesExhausted,
@@ -122,6 +122,7 @@ _TABLE: list[tuple[type[DomainError], int, str, str, Extra]] = [
 
 # Rule broken by a value of the request → (field, message). Answered as 422 with errors.
 _FIELD_OF: dict[type[DomainError], tuple[str, str]] = {
+    booking.MissingReason: ("reason", "Укажите причину отмены"),
     booking.BlankTitle: ("title", "Поле не заполнено"),
     booking.BlankContents: ("contents", "Поле не заполнено"),
     booking.NonPositivePrice: ("reduced_price_kopecks", "Цена больше нуля"),
@@ -284,7 +285,19 @@ async def _unexpected(request: Request, error: Exception) -> JSONResponse:
     )
 
 
+async def _unavailable(request: Request, error: Exception) -> JSONResponse:
+    structlog.get_logger().warning("database_unavailable")
+    return problem(
+        request,
+        503,
+        "database-unavailable",
+        "База временно недоступна",
+        headers={"Retry-After": "3"},
+    )
+
+
 def register_problem_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(StorageUnavailable, _unavailable)
     app.add_exception_handler(DomainError, _domain)
     app.add_exception_handler(RequestValidationError, _validation)
     app.add_exception_handler(StarletteHTTPException, _framework)

@@ -12,6 +12,7 @@ from ostatki.adapters.http.dependencies import (
     get_issue_by_code,
     get_offer_browsing,
     get_offer_service,
+    get_withdrawal,
 )
 from ostatki.adapters.http.protection import Authenticated
 from ostatki.adapters.http.schemas import (
@@ -22,9 +23,12 @@ from ostatki.adapters.http.schemas import (
     OfferOut,
     PickupBody,
     PickupOut,
+    WithdrawalBody,
+    WithdrawalOut,
 )
 from ostatki.adapters.system import SystemClock
-from ostatki.domain.booking.ids import BakeryId, OfferId
+from ostatki.domain.booking.ids import BakeryId, BookingId, OfferId
+from ostatki.services.cancellation import BakeryWithdrawal
 from ostatki.services.catalog import BookingViews, OfferBrowsing
 from ostatki.services.idempotency import once
 from ostatki.services.offer_service import OfferService, PublishOffer
@@ -115,4 +119,23 @@ async def issue_by_code(
         bundle_count=booking.bundle_count,
         issued_at=booking.issued.at.astimezone(booking.window.starts_at.tzinfo),
         issued_by=booking.issued.by,
+    )
+
+
+@router.post("/bookings/{booking_id}/cancellation", status_code=201)
+async def withdraw_booking(
+    bakery_id: UUID,
+    booking_id: UUID,
+    body: WithdrawalBody,
+    requester: Authenticated,
+    service: Annotated[BakeryWithdrawal, Depends(get_withdrawal)],
+) -> WithdrawalOut:
+    booking = await service.withdraw(
+        requester, BakeryId(str(bakery_id)), BookingId(str(booking_id)), body.reason
+    )
+    assert booking.cancellation and booking.cancellation.reason
+    return WithdrawalOut(
+        booking_id=booking.id,
+        reason=booking.cancellation.reason,
+        cancelled_at=booking.cancellation.at,
     )
