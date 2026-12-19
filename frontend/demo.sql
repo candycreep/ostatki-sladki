@@ -7,6 +7,12 @@ INSERT INTO pickup_points(id,bakery_id,address,latitude,longitude,time_zone) VAL
   ('d9000000-0000-4000-8000-000000000003','b9000000-0000-4000-8000-000000000003','Омск, ул. Ленина, 24',54.9802,73.3701,'Asia/Omsk'),
   ('d9000000-0000-4000-8000-000000000004','b9000000-0000-4000-8000-000000000004','Омск, ул. Ленина, 36',54.9761,73.3734,'Asia/Omsk')
 ON CONFLICT (id) DO NOTHING;
+-- On a fresh browser test stack, cancellation must run even during pickup hours.
+\if :{?web_test}
+  \set cutoff '00:00'
+\else
+  \set cutoff '20:30'
+\endif
 WITH bakery AS (
     SELECT bakery_id, id AS point_id,
            (now() AT TIME ZONE time_zone)::date AS today,
@@ -22,7 +28,7 @@ WITH bakery AS (
     (5,'Сытные пирожки','Пирожки с капустой, картофелем и грибами, четыре штуки',40000,18000,6),
     (6,'Шоколадное печенье','Печенье с тёмным шоколадом и два брауни',36000,17000,3)
 ), batch AS (
-    SELECT *, today + (local_now::time >= time '20:30')::int AS pickup_day FROM bakery
+    SELECT *, today + (local_now::time >= time :'cutoff')::int AS pickup_day FROM bakery
 )
 INSERT INTO offers (id,bakery_id,pickup_point_id,title,contents,regular_price_kopecks,
                     reduced_price_kopecks,bundle_count,remaining,window_starts_at,window_ends_at)

@@ -42,13 +42,12 @@ it.skipIf(!base)('reads a real booking and its display details through nginx', a
     expect(booking.pickup_address).toBe(offer.bakery.address)
     expect(booking.pickup_code).toMatch(/^[A-Z2-9]{6}$/)
   }
-  if (Date.parse(created.pickup_starts_at) > Date.now()) {
-    const cancelled = await call(
-      '/bookings/' + created.id + '/cancellation',
-      'Booking',
-      {},
-      access_token,
-    )
-    expect(cancelled.status).toBe('cancelled_by_buyer')
-  }
+  expect(Date.parse(created.pickup_starts_at)).toBeGreaterThan(Date.now())
+  const cancelled = await call(
+    '/bookings/' + created.id + '/cancellation',
+    'Booking',
+    {},
+    access_token,
+  )
+  expect(cancelled.status).toBe('cancelled_by_buyer')
 })

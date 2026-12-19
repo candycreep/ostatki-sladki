@@ -40,6 +40,7 @@ it('keeps the customer operations in the contract', () => {
     '/v1/bookings/{booking_id}/cancellation',
     '/v1/auth/tokens',
     '/v1/auth/tokens/refresh',
+    '/v1/auth/tokens/current',
     '/v1/accounts/current',
     '/v1/accounts',
     '/v1/places',

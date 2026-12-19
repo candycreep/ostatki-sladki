@@ -65,6 +65,8 @@ jobs:
               || { echo "$file: нет условия пересмотра"; failed=1; }
             grep -q "^- \*\*Статус\*\*" "$file" \
               || { echo "$file: нет статуса"; failed=1; }
+            # Markdown backticks are literal.
+            # shellcheck disable=SC2016
             grep -qE '`(FR|NFR|BR|C)-[0-9]+`' "$file" \
               || { echo "$file: нет ссылок на требования"; failed=1; }
             n=$(sed -n '/^## Рассмотренные варианты/,/^## /p' "$file" | grep -c '^|' || true)
@@ -300,9 +302,7 @@ jobs:
           # The service creates its pool at start-up: without a database it does not
           # start. The one-off service `migrate` applies the schema before it.
           ENVIRONMENT=production docker compose up -d --no-build api worker db broker cache mailpit
-          for i in $(seq 1 30); do
-            curl -fsS http://localhost:8080/health && break || sleep 1
-          done
+          curl -fsS --retry 29 --retry-delay 1 --retry-all-errors --max-time 2 http://localhost:8080/health
           curl -fsS http://localhost:8080/health
           [ "$(docker compose ps -a --format '{{.State}} {{.ExitCode}}' migrate)" = "exited 0" ]
 
@@ -347,7 +347,7 @@ jobs:
           before=$(count)
           start=$(date +%s)
           docker compose restart api
-          for i in $(seq 1 30); do curl -fsS http://localhost:8080/health && break || sleep 1; done
+          curl -fsS --retry 29 --retry-delay 1 --retry-all-errors --max-time 2 http://localhost:8080/health
           ready=$(( $(date +%s) - start ))
           echo "ready in ${ready} s, bookings: ${before} before, $(count) after"
           # /health answers only after start-up, and start-up opens the pool to the database
@@ -554,7 +554,7 @@ jobs:
           docker compose up --no-build -d --wait frontend api db cache broker mailpit
           docker compose up --no-build --no-deps -d worker
           for seed in seeds/*.sql frontend/demo.sql; do
-            docker compose exec -T db psql -X -q -v ON_ERROR_STOP=1 -U ostatki -d ostatki < "$seed"
+            docker compose exec -T db psql -X -q -v ON_ERROR_STOP=1 -v web_test=1 -U ostatki -d ostatki < "$seed"
           done
           curl -fsSI "$TEST_WEB_URL/" | grep -i 'X-Frame-Options: DENY'
       - name: Verify provider responses and complete keyboard flows
