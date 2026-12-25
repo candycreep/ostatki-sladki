@@ -1,11 +1,17 @@
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { offer } from '../../src/api/operations'
+import { ApiError } from '../../src/api/client'
+import { offer, reserve } from '../../src/api/operations'
+import { useAuth } from '../../src/stores/auth'
 import OfferView from '../../src/views/OfferView.vue'
 
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { id: '1' }, path: '/offers/1' }) }))
-vi.mock('../../src/api/operations', async (original) => ({ ...(await original()), offer: vi.fn() }))
+vi.mock('../../src/api/operations', async (original) => ({
+  ...(await original()),
+  offer: vi.fn(),
+  reserve: vi.fn(),
+}))
 
 const card = {
   id: '1',
@@ -33,6 +39,29 @@ async function textAt(time, item) {
   page.unmount()
   return text
 }
+
+it('reloads the stock after a refused booking and keeps the reason on screen', async () => {
+  const future = { ...card, pickup_ends_at: '2999-10-14T19:00:00+06:00', remaining: 3 }
+  offer.mockResolvedValueOnce(future).mockResolvedValueOnce({ ...future, remaining: 1 })
+  reserve.mockRejectedValue(new ApiError('Осталось меньше наборов', { status: 409 }))
+  const pinia = createPinia()
+  useAuth(pinia).user = { role: 'buyer' }
+  const page = mount(OfferView, {
+    global: { plugins: [pinia], stubs: { RouterLink: RouterLinkStub } },
+  })
+  await flushPromises()
+  await page.get('[aria-label="Увеличить количество"]').trigger('click')
+  await page.get('[aria-label="Увеличить количество"]').trigger('click')
+  expect(page.get('output').text()).toBe('3')
+
+  await page.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(page.text()).toContain('Осталось 1 шт.')
+  expect(page.get('output').text()).toBe('1')
+  expect(page.get('[role=alert]').text()).toContain('Осталось меньше наборов')
+  page.unmount()
+})
 
 describe('end of booking on the offer page', () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }))

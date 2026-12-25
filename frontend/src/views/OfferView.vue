@@ -31,6 +31,10 @@ async function book() {
     booked.value = result
     await nextTick()
     confirmation.value?.focus()
+  } else if (problem.value?.status === 409) {
+    // The refusal means the page is out of date: show the stock that is left now
+    await load()
+    count.value = Math.max(1, Math.min(count.value, limit.value))
   }
 }
 onMounted(load)
