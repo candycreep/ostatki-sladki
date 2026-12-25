@@ -19,8 +19,15 @@ consumers_ready() {
         $1 == "ostatki.invalidate" && $2 > 0 { cache=1 }
         END { exit !(mail && cache) }'
 }
+refuse() { echo "$1" >&2; exit 1; }
+# Check the host first: a refusal here leaves the running release and the schema untouched.
+docker version >/dev/null || refuse "Docker is not available to $(id -un)"
+docker compose up --help | grep -e --wait-timeout >/dev/null \
+  || refuse "Docker Compose v2 with up --wait-timeout is required"
 stack config -q
 stack pull api worker
+stack run --no-deps --rm -T api true \
+  || refuse "Image $tag does not start on this host ($(uname -m))"
 stack up -d --wait --wait-timeout 100 db cache broker mailpit
 if [[ "$migrate" == true ]]; then
   stack run --no-deps --rm -T api alembic upgrade head
