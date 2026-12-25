@@ -127,6 +127,7 @@ class OfferOut(BaseModel):
     remaining: int
     pickup_starts_at: datetime
     pickup_ends_at: datetime
+    booking_closes_at: datetime
     status: str
 
     @classmethod
@@ -143,6 +144,7 @@ class OfferOut(BaseModel):
             remaining=offer.remaining,
             pickup_starts_at=offer.window.starts_at,
             pickup_ends_at=offer.window.ends_at,
+            booking_closes_at=offer.window.booking_cutoff,
             status=offer.status.value,
         )
 
