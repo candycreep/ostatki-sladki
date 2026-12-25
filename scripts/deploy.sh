@@ -35,6 +35,10 @@ stack pull api worker
 if [[ "$include_web" == true ]]; then stack pull frontend; fi
 stack run --no-deps --rm -T api true \
   || refuse "Image $tag does not start on this host ($(uname -m))"
+if [[ "$include_web" == true ]]; then
+  stack run --no-deps --rm -T frontend true \
+    || refuse "Web image $tag does not start on this host ($(uname -m))"
+fi
 stack up -d --wait --wait-timeout 100 db cache broker mailpit
 if [[ "$migrate" == true ]]; then
   stack run --no-deps --rm -T api alembic upgrade head
