@@ -27,6 +27,7 @@ it.skipIf(!base)('reads a real booking and its display details through nginx', a
   expect(user.role).toBe('buyer')
   const { items } = await call('/offers?lat=54.985&lon=73.367', 'OfferList')
   const { offer } = items.find((item) => item.offer.title === 'Ягодные слойки')
+  expect(Date.parse(offer.booking_closes_at)).toBeLessThan(Date.parse(offer.pickup_ends_at))
   const created = await call(
     '/bookings',
     'Booking',

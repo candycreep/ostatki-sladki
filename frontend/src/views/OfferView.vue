@@ -17,10 +17,13 @@ const count = ref(1),
   now = ref(Date.now())
 const { busy, error: problem, submit } = useSubmit((body, key) => reserve(body.id, body.count, key))
 const limit = computed(() => Math.min(3, item.value.remaining))
-const closed = computed(
-  () =>
-    item.value.status !== 'active' || Date.parse(item.value.pickup_ends_at) - now.value <= 900000,
+// An answer without booking_closes_at comes from an API older than contract 1.2.0
+const closesAt = computed(() =>
+  item.value.booking_closes_at
+    ? Date.parse(item.value.booking_closes_at)
+    : Date.parse(item.value.pickup_ends_at) - 900000,
 )
+const closed = computed(() => item.value.status !== 'active' || now.value >= closesAt.value)
 async function book() {
   if (booked.value || closed.value || busy.value) return
   const result = await submit({ id: item.value.id, count: count.value })
@@ -71,6 +74,9 @@ onUnmounted(() => clearInterval(timer))
           </p>
           <template v-else>
             <p>Осталось {{ item.remaining }} шт. · Оплата в пекарне</p>
+            <p v-if="item.booking_closes_at">
+              Бронь до {{ item.booking_closes_at.slice(11, 16) }} по времени Омска
+            </p>
             <RouterLink
               v-if="!auth.user"
               class="pill"
