@@ -1,0 +1,96 @@
+name: Deploy
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Checked API version (sha-123abcd)
+        required: true
+      migrate:
+        description: Apply migrations before rollout (disable for rollback)
+        type: boolean
+        default: true
+
+permissions: { contents: read, packages: read }
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/develop'
+    environment: staging
+    timeout-minutes: 15
+    env:
+      TAG: ${{ inputs.image_tag }}
+      MIGRATE: ${{ inputs.migrate }}
+      STAND_URL: ${{ vars.STAND_URL }}
+      DEST: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+      RELEASE: ostatki/releases/${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate input
+        run: |
+          [[ "$TAG" =~ ^sha-[0-9a-f]{7}$ ]]
+          [[ "$STAND_URL" =~ ^https?:// ]]
+          [[ "$DEST" =~ ^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$ && "$DEST" != -* ]]
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify registry image and staging configuration
+        env:
+          SETTINGS: ${{ secrets.STAGING_ENV }}
+        run: |
+          umask 077
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}/api"
+          docker manifest inspect "$repo:$TAG" >/dev/null
+          test -n "$SETTINGS"
+          printf '%s\n' "$SETTINGS" > .env
+          if grep -Ev '^(DATABASE_URL|BROKER_URL|CACHE_URL|JWT_SECRET|SMTP_HOST|SMTP_PORT|POSTGRES_DB|POSTGRES_USER|POSTGRES_PASSWORD|BROKER_USER|BROKER_PASSWORD|STAND_PORT)=[^[:space:]]+$|^$' .env >/dev/null; then
+            echo 'Unexpected key or invalid line in STAGING_ENV'; exit 1
+          fi
+          printf 'IMAGE_REPO=%s\nIMAGE_TAG=%s\n' "$repo" "$TAG" >> .env
+          docker compose --env-file .env -f compose.prod.yaml config -q
+      - name: Pin SSH identity and host key
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+          HOST_KEYS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          printf '%s\n' "$HOST_KEYS" > ~/.ssh/known_hosts
+          printf '%s\n' 'Host *' '  IdentityFile ~/.ssh/id_deploy' '  IdentitiesOnly yes' '  StrictHostKeyChecking yes' '  BatchMode yes' '  ConnectTimeout 15' > ~/.ssh/config
+          ssh "$DEST" "umask 077; mkdir -p '$RELEASE'"
+          echo 'CONNECTED=yes' >> "$GITHUB_ENV"
+      - name: Stage private configuration, pull, migrate and start
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scp .env compose.prod.yaml scripts/deploy.sh "$DEST:$RELEASE/"
+          printf '%s' "$TOKEN" | ssh "$DEST" "
+            set -eu
+            cd '$RELEASE'
+            export DOCKER_CONFIG=\$(mktemp -d)
+            trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf -- \"\$DOCKER_CONFIG\"' EXIT
+            docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin
+            DEPLOY_LOG=../../rollouts.log bash deploy.sh '$TAG' '$MIGRATE'
+          "
+      - name: Verify external version
+        run: |
+          curl --fail --silent --show-error --max-time 10 --retry 4 --retry-all-errors \
+            "${STAND_URL%/}/version" | jq -e --arg tag "$TAG" '.version == $tag'
+          ssh "$DEST" "cd ostatki && ln -sfn 'releases/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT' current"
+      - name: Record outcome
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          if [[ ! "$TAG" =~ ^sha-[0-9a-f]{7}$ ]]; then TAG=invalid; fi
+          line="$(date -u +%FT%TZ) tag=$TAG migrate=$MIGRATE status=$RESULT run=$GITHUB_RUN_ID"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${CONNECTED:-}" == yes ]]; then
+            printf '%s\n' "$line" | ssh "$DEST" 'cat >> ostatki/deployments.log'
+          fi

@@ -1,40 +1,41 @@
-FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim
-
-# uv: compile bytecode at build time, copy files instead of linking from the cache.
-# Python: unbuffered output, so log lines reach `docker logs` immediately.
-ENV UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
-
+FROM python:3.13-slim-bookworm AS base
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/app/.venv/bin:$PATH"
 WORKDIR /app
 
-# Dependencies first, as a separate layer: it is reused from the cache
-# until pyproject.toml or uv.lock change. --frozen: exactly what is locked.
-# --no-dev: test and lint tools stay out of the image.
+FROM base AS builder
+COPY --from=ghcr.io/astral-sh/uv:python3.13-bookworm-slim /usr/local/bin/uv /usr/local/bin/uv
+ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
-
-# Code last: it changes most often. README.md is read by the package build.
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project
 COPY README.md ./
 COPY src/ ./src/
-RUN uv sync --frozen --no-dev
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-editable
 
-# Migrations travel with the code that needs them: one image, one version of the
-# schema. They are run by the one-off service `migrate` (compose.yaml), not at start-up
+FROM base AS patched
+# Apply security updates shipped since the base was published. The runtime
+# cannot install Python packages and does not need pip's bundled dependencies.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall -y pip \
+    && rm -rf /usr/local/lib/python3.13/ensurepip \
+    && useradd --create-home --uid 10001 appuser
+# Only PostgreSQL is supported. Remove SQLite and its optional Python extension.
+RUN dpkg --purge libsqlite3-0 \
+    && rm -f /usr/local/lib/python3.13/lib-dynload/_sqlite3*.so \
+    && rm -rf /usr/local/lib/python3.13/sqlite3
+# Copy the merged filesystem. Removed pip files and superseded packages must
+# not travel in underlying layers of the distributed image.
+FROM scratch AS runtime
+COPY --from=patched / /
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/app/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+WORKDIR /app
+COPY --from=builder /app/.venv ./.venv
 COPY alembic.ini ./
 COPY migrations/ ./migrations/
-
-# The process does not need root
-RUN useradd --create-home --uid 10001 appuser \
-    && chown -R appuser:appuser /app
-USER appuser
-
-ENV PATH="/app/.venv/bin:$PATH"
+USER 10001
 EXPOSE 8080
-
-# The version is set at build time: --build-arg APP_VERSION=$(git describe --tags --always)
 ARG APP_VERSION=0.0.0-dev
 ENV APP_VERSION=$APP_VERSION
-
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
 CMD ["python", "-m", "ostatki"]

@@ -1,0 +1,78 @@
+name: ostatki-staging
+
+x-service: &service
+  image: ${IMAGE_REPO:?}:${IMAGE_TAG:?}
+  restart: unless-stopped
+  environment: &runtime
+    ENVIRONMENT: production
+    DATABASE_URL: ${DATABASE_URL:?}
+    BROKER_URL: ${BROKER_URL:?}
+    CACHE_URL: ${CACHE_URL:?}
+    JWT_SECRET: ${JWT_SECRET:?}
+    SMTP_HOST: ${SMTP_HOST:?}
+    SMTP_PORT: ${SMTP_PORT:?}
+  mem_limit: 384m
+  cpus: 1.0
+  depends_on:
+    db: {condition: service_healthy}
+    broker: {condition: service_started}
+    cache: {condition: service_started}
+
+services:
+  api:
+    <<: *service
+    ports: ["${STAND_PORT:-8080}:8080"]
+  worker:
+    <<: *service
+    command: ["python", "-m", "ostatki.workers"]
+    healthcheck:
+      disable: true
+    stop_grace_period: 25s
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    mem_limit: 512m
+    cpus: 1.0
+  broker:
+    image: rabbitmq:4-alpine
+    hostname: broker
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${BROKER_USER:?}
+      RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:?}
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      start_period: 25s
+      retries: 12
+    mem_limit: 768m
+    cpus: 1.0
+  cache:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--appendonly", "yes"]
+    restart: unless-stopped
+    volumes: [cachedata:/data]
+    mem_limit: 192m
+    cpus: 0.5
+  mailpit:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.5
+
+volumes:
+  pgdata:
+  rabbitdata:
+  cachedata:

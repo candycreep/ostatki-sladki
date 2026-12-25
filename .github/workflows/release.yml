@@ -1,0 +1,27 @@
+name: Tag existing image
+on:
+  push:
+    tags: ['v*']
+permissions: { contents: read, packages: write }
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Retag published commit from develop
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha=$(git rev-parse HEAD)
+          git merge-base --is-ancestor "$sha" origin/develop
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}/api"
+          image="$repo:sha-${sha::7}"
+          docker pull "$image"
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$sha"
+          docker tag "$image" "$repo:$GITHUB_REF_NAME"
+          docker push "$repo:$GITHUB_REF_NAME"
