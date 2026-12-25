@@ -3,6 +3,7 @@
 import asyncio
 import os
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import aio_pika
@@ -12,7 +13,7 @@ from aio_pika.abc import AbstractChannel, AbstractIncomingMessage, AbstractQueue
 from ostatki.adapters.rabbit import INVALIDATE, NOTIFY, RabbitPublisher, message, topology
 from ostatki.adapters.valkey import ValkeyCatalog, ValkeyProcessed, connect
 from ostatki.domain.events import CANCELLED, CREATED, PUBLISHED, WITHDRAWN, Event
-from ostatki.ports.events import TemporaryFailure
+from ostatki.ports.events import PermanentFailure, TemporaryFailure
 from ostatki.workers.consumer import Consumer
 
 pytestmark = pytest.mark.skipif(
@@ -80,6 +81,54 @@ async def test_failed_processing_is_retried_not_deduplicated(
         assert await cache_queue.get(fail=False) is None
     finally:
         await publisher.close()
+
+
+@pytest.mark.parametrize(
+    ("failure", "attempts"),
+    [(TemporaryFailure("smtp_unavailable"), 3), (PermanentFailure("recipient_refused"), 1)],
+    ids=["temporary-exhausts-attempts", "permanent-at-once"],
+)
+async def test_dead_letter_keeps_the_event_and_the_diagnosis(
+    channel: AbstractChannel, marks: ValkeyProcessed, failure: Exception, attempts: int
+) -> None:
+    """What the operator needs to investigate survives in the queue of the failed consumer only."""
+    event = Event(CREATED, str(uuid4()), payload={"bundle_count": "2"})
+    calls = []
+
+    async def fail(received: Event) -> None:
+        calls.append(received)
+        raise failure
+
+    queue = await channel.get_queue(NOTIFY)
+    dead = await channel.get_queue(f"{NOTIFY}.dead")
+    cache_queue = await channel.get_queue(INVALIDATE)
+    cache_dead = await channel.get_queue(f"{INVALIDATE}.dead")
+    consumer = Consumer(NOTIFY, channel.default_exchange, marks, fail, 3)
+    publisher = RabbitPublisher(os.environ["TEST_BROKER_URL"])
+    started = datetime.now(UTC)
+    try:
+        await publisher.publish(event)
+    finally:
+        await publisher.close()
+
+    for _ in range(attempts):
+        await consumer(await take(queue))
+    letter = await take(dead)
+    await letter.ack()
+    original = await take(cache_queue)
+    await original.ack()
+
+    assert calls == [event] * attempts
+    assert letter.message_id == original.message_id == event.event_id
+    assert letter.body == original.body == message(event).body
+    assert letter.headers["attempt"] == attempts
+    assert letter.headers["kind"] == CREATED
+    assert letter.headers["reason"] == str(failure)
+    failed_at = datetime.fromisoformat(str(letter.headers["failed_at"]))
+    assert failed_at.utcoffset() == timedelta(0)
+    assert started <= failed_at <= datetime.now(UTC)
+    for drained in (queue, dead, cache_queue, cache_dead):
+        assert await drained.get(fail=False) is None
 
 
 async def test_crash_mid_processing_does_not_lose_the_event(
