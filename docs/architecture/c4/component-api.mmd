@@ -7,7 +7,7 @@
 flowchart TB
     operator["Оператор платформы<br/><i>человек: команда</i>"]
     web["Браузерное приложение<br/><i>контейнер: Vue 3.5</i><br/><b>ЛР 8</b>"]
-    max["MAX<br/><i>внешняя система</i><br/><b>ЛР 6А</b>"]
+    max["MAX<br/><i>внешняя система</i><br/><b>v1.1</b>"]
     probe["Внешняя проверка<br/>работоспособности<br/><i>внешняя система</i>"]
 
     subgraph api["Сервис API"]
@@ -34,13 +34,13 @@ flowchart TB
         subgraph outbound["Выходные адаптеры"]
             a_db["Хранилище<br/><i>компонент: adapters, SQLAlchemy</i><br/>единица работы, «не забрана»"]
             a_geo["Клиент службы координат<br/><i>компонент: adapters, httpx</i><br/>адрес → координаты"]
-            a_events["Публикатор событий<br/><i>компонент: adapters, aio-pika</i><br/><b>ЛР 6А</b>"]
+            a_events["Публикатор после COMMIT<br/><i>компонент: adapters, aio-pika</i>"]
             a_secrets["Пароли и маркеры<br/><i>компонент: adapters</i><br/>Argon2id, подпись маркеров"]
         end
     end
 
     db[("База данных<br/><i>контейнер: PostgreSQL 17</i>")]
-    broker[("Брокер сообщений<br/><i>контейнер: RabbitMQ 4</i><br/><b>ЛР 6А</b>")]
+    broker[("Брокер сообщений<br/><i>контейнер: RabbitMQ 4</i>")]
     geo["Служба координат<br/><i>внешняя система</i>"]
 
     web -->|"JSON, HTTPS"| http

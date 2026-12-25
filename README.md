@@ -38,6 +38,8 @@
 
 ## Как запустить
 
+Для ЛР 6А есть [инструкция для сервера](docs/runbooks/async.md). Команда `bash scripts/start_async_demo.sh` создаёт изолированный учебный стенд с собственными учётными данными и доступом через SSH-туннель. Для локальной разработки подходят команды ниже.
+
 ### Требования
 
 - [uv](https://docs.astral.sh/uv/) 0.9 или новее — менеджер зависимостей. Ставится одной командой: `curl -LsSf https://astral.sh/uv/install.sh | sh` (macOS, Linux, WSL 2)
@@ -50,12 +52,14 @@
 ```bash
 uv sync                          # окружение и зависимости строго по uv.lock
 cp .env.example .env             # локальная конфигурация; .env в репозиторий не попадает
-docker compose -f compose.yaml -f compose.local.yaml up -d db   # база, открытая этой машине на 55432
+docker compose -f compose.yaml -f compose.local.yaml up -d --wait db broker cache mailpit
 uv run alembic upgrade head      # схема — только миграциями
 docker compose exec -T db psql -U ostatki -d ostatki < seeds/01_bakeries.sql
 docker compose exec -T db psql -U ostatki -d ostatki < seeds/02_accounts.sql
-uv run python -m ostatki         # сервис на http://localhost:8080
+uv run python -m ostatki         # API на http://localhost:8080
 ```
+
+Для обработки событий запусти во втором терминале из того же каталога `uv run python -m ostatki.workers`.
 
 Проверка: `curl -i http://localhost:8080/health` → `200` и `{"status":"ok"}`. Описание API — `http://localhost:8080/docs`.
 
@@ -65,7 +69,7 @@ uv run python -m ostatki         # сервис на http://localhost:8080
 
 ```bash
 cp .env.example .env             # если ещё не создан: Compose берёт из него LOG_LEVEL, ENVIRONMENT, APP_VERSION
-docker compose up -d --build     # база, затем миграции (служба migrate), затем сервис
+docker compose up -d --build --wait  # api, db, broker, cache, mailpit, worker и разовый migrate
 docker compose exec -T db psql -U ostatki -d ostatki < seeds/01_bakeries.sql
 docker compose exec -T db psql -U ostatki -d ostatki < seeds/02_accounts.sql
 curl -s http://localhost:8080/health
@@ -97,12 +101,13 @@ uv run alembic revision -m "что меняется"   # новая миграц
 ```bash
 uv run pytest                                               # весь набор
 uv run pytest --cov=src/ostatki --cov-report=term-missing   # с покрытием; порог в конвейере — 70 %
-uv run pytest --ignore=tests/integration/test_migrations.py --ignore-glob='tests/integration/test_postgres_*'   # без базы и без Docker
+uv run pytest tests/unit tests/contract  # без Docker
+bash scripts/check_async.sh              # одноразовое окружение для проверки отказов
 ```
 
 Тесты не читают ни переменные окружения машины, ни ваш `.env`: каждый идёт в пустом временном каталоге с явными настройками (`tests/conftest.py`).
 
-Два слоя тестов. Предметная логика, сценарии и HTTP идут на хранилище в памяти, без базы, за доли секунды. Интеграционные тесты (`tests/integration/test_postgres_*.py`, `tests/integration/test_migrations.py`) поднимают PostgreSQL 17 в контейнере через Testcontainers — нужен работающий Docker. Контейнер один на весь прогон, миграции применяются один раз, изоляция между тестами хранилища — откатом транзакции.
+Уровни описаны в [стратегии](docs/testing/strategy.md). Сценарии с брокером и кешем запускаются отдельно в задании Async delivery and fault recovery. Интеграционные тесты (`tests/integration/test_postgres_*.py`, `tests/integration/test_migrations.py`) поднимают PostgreSQL 17 в контейнере через Testcontainers — нужен работающий Docker. Контейнер один на весь прогон, миграции применяются один раз, изоляция между тестами хранилища — откатом транзакции.
 
 ### Проверки качества
 
@@ -123,6 +128,12 @@ uv run mypy src/ tests/          # типы
 | Переменная | Обязательна | По умолчанию | Назначение |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | да | — | Адрес PostgreSQL, `postgresql://пользователь:пароль@хост:порт/база` |
+| `BROKER_URL` | да | — | AMQP-адрес RabbitMQ |
+| `CACHE_URL` | да | — | Адрес Valkey, схема redis:// |
+| `JWT_SECRET` | да | — | Секрет подписи длиной от 32 символов |
+| `SMTP_HOST`, `SMTP_PORT` | нет | mailpit, 1025 | Отправка на учебный SMTP |
+| `CACHE_TTL_SECONDS` | нет | 5 | Срок жизни списка рядом, 1–60 с |
+| `PREFETCH`, `MAX_ATTEMPTS` | нет | 8, 3 | Лимит выдачи сообщений и число попыток |
 | `PORT` | нет | `8080` | Порт сервиса, 1–65535 |
 | `LOG_LEVEL` | нет | `info` | `debug` / `info` / `warning` / `error` |
 | `ENVIRONMENT` | нет | `development` | `development` / `test` / `production`. В `development` журнал читается глазами, если вывод идёт в терминал; в остальных случаях — одна строка JSON на запись |

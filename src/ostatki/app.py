@@ -14,9 +14,11 @@ from ostatki.adapters.http.problems import register_problem_handlers
 from ostatki.adapters.http.protection import SlidingWindow, protect
 from ostatki.adapters.places import NominatimPlaces, UnconfiguredPlaces
 from ostatki.adapters.postgres.db import POOL_MAX_SIZE, create_pool
+from ostatki.adapters.rabbit import RabbitPublisher
 from ostatki.adapters.security.passwords import Argon2Passwords
 from ostatki.adapters.security.tokens import JwtAccessTokens
 from ostatki.adapters.storage import PostgresStorage, Storage
+from ostatki.adapters.valkey import ValkeyCatalog, connect
 from ostatki.config import Settings, get_settings
 from ostatki.logging import configure_logging
 
@@ -42,10 +44,18 @@ def create_app(settings: Settings | None = None, storage: Storage | None = None)
         # the deployment instead of failing a user
         pool = await create_pool(str(settings.database_url))
         app.state.storage = PostgresStorage(pool)
+        if settings.environment != "test":
+            client = connect(str(settings.cache_url))
+            bus = RabbitPublisher(str(settings.broker_url))
+            app.state.catalog_cache = ValkeyCatalog(client)
+            app.state.bus = bus
         structlog.get_logger().info("database_pool_created", max_size=POOL_MAX_SIZE)
         try:
             yield
         finally:
+            if settings.environment != "test":
+                await bus.close()
+                await client.aclose()
             await pool.close()
             structlog.get_logger().info("database_pool_closed")
 
@@ -60,6 +70,9 @@ def create_app(settings: Settings | None = None, storage: Storage | None = None)
         openapi_url="/openapi.json" if development else None,
         lifespan=lifespan,
     )
+    app.state.bus = None
+    app.state.catalog_cache = None
+    app.state.cache_ttl = settings.cache_ttl_seconds
     protect(app, settings)
     app.add_middleware(BaseHTTPMiddleware, dispatch=request_context)
     register_problem_handlers(app)

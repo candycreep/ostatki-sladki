@@ -17,10 +17,12 @@ from ostatki.domain.booking.model import (
     Price,
     require_bundles_per_offer,
 )
+from ostatki.domain.events import PUBLISHED, Event
 from ostatki.ports.clock import Clock, IdGenerator
 from ostatki.ports.pickup_points import PickupPoints
 from ostatki.ports.repositories import OfferRepository
 from ostatki.services.access import require_staff_of
+from ostatki.services.after_commit import AfterCommit
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,12 +39,18 @@ class PublishOffer:
 
 class OfferService:
     def __init__(
-        self, offers: OfferRepository, points: PickupPoints, clock: Clock, ids: IdGenerator
+        self,
+        offers: OfferRepository,
+        points: PickupPoints,
+        clock: Clock,
+        ids: IdGenerator,
+        events: AfterCommit | None = None,
     ) -> None:
         self._offers = offers
         self._points = points
         self._clock = clock
         self._ids = ids
+        self._events = events
 
     async def publish(self, request: PublishOffer, requester: Requester) -> Offer:
         # NFR-02: the administrator of this bakery only; another bakery looks absent
@@ -85,6 +93,8 @@ class OfferService:
             bundle_count=request.bundle_count,
         )
         await self._offers.save(offer)
+        if self._events is not None:
+            self._events.record(Event(PUBLISHED, offer.id))
         structlog.get_logger().info("offer_published", offer_id=offer.id, bakery_id=offer.bakery_id)
         return offer
 

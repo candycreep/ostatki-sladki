@@ -24,6 +24,7 @@ async def test_booking_created_becomes_one_json_record_with_ids_only() -> None:
             buyer_id=BuyerId("buyer-1"),
             bundle_count=2,
             pickup_ends_at=ENDS,
+            pickup_starts_at=ENDS - timedelta(hours=1),
         )
     )
 
