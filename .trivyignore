@@ -10,3 +10,6 @@ CVE-2026-91094 exp:2027-01-15
 CVE-2026-41992 exp:2027-01-15
 CVE-2026-54369 exp:2027-01-15
 CVE-2026-9538 exp:2027-01-15
+# glibc: the overflow needs the CP1255 character set, used only by the yi_US locale.
+# The image has only C, C.utf8 and POSIX. Debian 12 has no fix yet (checked 2026-12-25).
+CVE-2026-146838 exp:2027-01-15
