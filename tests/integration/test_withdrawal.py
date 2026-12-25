@@ -18,6 +18,9 @@ def test_only_the_bakery_admin_can_withdraw_without_returning_bundles(api: TestC
     body = {"reason": "Печь сломалась"}
     assert api.post(path, json=body, headers=seller).status_code == 403
     assert api.post(path.replace(KOLOSOK, KHLEBNITSA), json=body, headers=admin).status_code == 404
+    stranger = auth(api, "admin@hlebnitsa.example.com")
+    foreign = api.post(path.replace(KOLOSOK, KHLEBNITSA), json=body, headers=stranger)
+    assert foreign.status_code == 404  # an admin, but the booking is of another bakery
     assert api.post(path, json={"reason": "  "}, headers=admin).status_code == 422
     response = api.post(path, json=body, headers=admin)
     assert response.status_code == 201
