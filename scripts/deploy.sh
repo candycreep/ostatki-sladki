@@ -33,8 +33,10 @@ docker compose up --help | grep -e --wait-timeout >/dev/null \
 stack config -q
 stack pull api worker
 if [[ "$include_web" == true ]]; then stack pull frontend; fi
-stack run --no-deps --rm -T api true \
-  || refuse "Image $tag does not start on this host ($(uname -m))"
+# The service's own check: it names the broken settings and never prints their values.
+stack run --no-deps --rm -T api \
+  python -c 'from ostatki.__main__ import _settings_or_exit as check; check()' \
+  || refuse "Image $tag does not start on this host ($(uname -m)) with these settings"
 if [[ "$include_web" == true ]]; then
   stack run --no-deps --rm -T frontend true \
     || refuse "Web image $tag does not start on this host ($(uname -m))"

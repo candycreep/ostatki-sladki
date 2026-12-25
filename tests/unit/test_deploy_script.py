@@ -20,7 +20,7 @@ if [ "$*" = "compose up --help" ]; then echo "--wait-timeout int"; fi
     [
         ("version*", "Docker is not available"),
         ("compose up --help", "Docker Compose v2"),
-        ("compose * run * api true", "does not start on this host"),
+        ("compose * run * api python *", "does not start on this host"),
         ("compose * run * frontend true", "Web image sha-1234567 does not start"),
     ],
     ids=["no-docker-access", "old-compose", "foreign-api-image", "foreign-web-image"],
