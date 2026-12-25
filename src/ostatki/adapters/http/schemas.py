@@ -127,6 +127,7 @@ class OfferOut(BaseModel):
     remaining: int
     pickup_starts_at: datetime
     pickup_ends_at: datetime
+    booking_closes_at: datetime
     status: str
 
     @classmethod
@@ -143,6 +144,7 @@ class OfferOut(BaseModel):
             remaining=offer.remaining,
             pickup_starts_at=offer.window.starts_at,
             pickup_ends_at=offer.window.ends_at,
+            booking_closes_at=offer.window.booking_cutoff,
             status=offer.status.value,
         )
 
@@ -188,9 +190,16 @@ class BookingOut(BaseModel):
     pickup_starts_at: datetime
     pickup_ends_at: datetime
     status_changed_at: datetime | None
+    offer_title: str | None = None
+    bakery_name: str | None = None
+    pickup_address: str | None = None
+    unit_price_kopecks: int | None = None
+    cancellation_reason: str | None = None
 
     @classmethod
-    def of(cls, booking: Booking, now: datetime) -> "BookingOut":
+    def of(
+        cls, booking: Booking, now: datetime, listing: OfferListing | None = None
+    ) -> "BookingOut":
         return cls(
             id=booking.id,
             offer_id=booking.offer_id,
@@ -202,6 +211,11 @@ class BookingOut(BaseModel):
             pickup_starts_at=booking.window.starts_at,
             pickup_ends_at=booking.window.ends_at,
             status_changed_at=_changed_at(booking, now),
+            offer_title=listing.offer.description.title if listing else None,
+            bakery_name=listing.bakery.name if listing else None,
+            pickup_address=listing.bakery.address if listing else None,
+            unit_price_kopecks=listing.offer.price.reduced_kopecks if listing else None,
+            cancellation_reason=booking.cancellation.reason if booking.cancellation else None,
         )
 
 

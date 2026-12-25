@@ -2,7 +2,7 @@ openapi: 3.1.0
 
 info:
   title: Остатки сладки API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Остатки дня пекарен со скидкой: поиск рядом, бронь наборов, выдача по коду.
 
@@ -835,6 +835,12 @@ components:
         remaining: { type: integer, description: Сколько наборов ещё можно забронировать }
         pickup_starts_at: { type: string, format: date-time }
         pickup_ends_at: { type: string, format: date-time }
+        booking_closes_at:
+          type: string
+          format: date-time
+          description: |
+            С этого момента новые брони не принимаются (AC-03.5). Поле необязательное:
+            ответы до версии 1.2.0 его не содержат
         status:
           type: string
           enum: [active, withdrawn]
@@ -909,6 +915,11 @@ components:
         id: { type: string, format: uuid }
         offer_id: { type: string, format: uuid }
         bakery_id: { type: string, format: uuid }
+        offer_title: { type: string }
+        bakery_name: { type: string }
+        pickup_address: { type: string }
+        unit_price_kopecks: { type: integer, minimum: 1 }
+        cancellation_reason: { type: [string, 'null'] }
         bundle_count: { type: integer, minimum: 1, maximum: 3 }
         pickup_code: { type: string, pattern: '^[ABCDEFGHJKMNPQRSTUVWXYZ2-9]{6}$' }
         status: { $ref: '#/components/schemas/BookingStatus' }
@@ -1028,6 +1039,7 @@ components:
         remaining: 4
         pickup_starts_at: '2030-10-14T19:00:00+06:00'
         pickup_ends_at: '2030-10-14T20:30:00+06:00'
+        booking_closes_at: '2030-10-14T20:15:00+06:00'
         status: active
     CreatedBooking:
       summary: Созданная бронь

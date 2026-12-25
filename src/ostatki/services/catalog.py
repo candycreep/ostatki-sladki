@@ -67,6 +67,9 @@ class BookingViews:
         self._ledger = ledger
         self._clock = clock
 
+    async def offers_for(self, bookings: list[Booking]) -> dict[OfferId, OfferListing]:
+        return await self._catalog.cards({booking.offer_id for booking in bookings})
+
     async def mine(
         self, requester: Requester, limit: int, cursor: str | None
     ) -> tuple[list[Booking], str | None]:

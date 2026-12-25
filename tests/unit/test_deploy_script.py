@@ -20,9 +20,10 @@ if [ "$*" = "compose up --help" ]; then echo "--wait-timeout int"; fi
     [
         ("version*", "Docker is not available"),
         ("compose up --help", "Docker Compose v2"),
-        ("compose * run *", "does not start on this host"),
+        ("compose * run * api python *", "does not start on this host"),
+        ("compose * run * frontend true", "Web image sha-1234567 does not start"),
     ],
-    ids=["no-docker-access", "old-compose", "foreign-architecture"],
+    ids=["no-docker-access", "old-compose", "foreign-api-image", "foreign-web-image"],
 )
 def test_unsuitable_host_keeps_the_running_release(
     tmp_path: Path, broken: str, message: str
@@ -36,7 +37,7 @@ def test_unsuitable_host_keeps_the_running_release(
     calls, log = tmp_path / "calls", tmp_path / "rollouts.log"
 
     result = subprocess.run(
-        [bash, str(ROOT / "scripts/deploy.sh"), "sha-1234567", "true"],
+        [bash, str(ROOT / "scripts/deploy.sh"), "sha-1234567", "true", "true"],
         cwd=tmp_path,
         env=os.environ
         | {

@@ -1,14 +1,17 @@
 flowchart LR
   subgraph gh["GitHub"]
     pr["PR: тесты и контракт"] --> check["Сборка API один раз<br/>Trivy, размер, UID, Alembic"]
-    check --> artifact["Артефакт с ID образа"]
+    check --> artifact["Архив API · SHA-256 и коммит"]
     artifact --> integration["Проверка системы и отказов"]
-    integration -->|зелёный push в develop| registry[("GHCR<br/>api:sha-…")]
+    webbuild["Сборка web и Chromium"] --> integration
+    integration -->|зелёный push в develop| registry[("GHCR<br/>api и web · sha-…")]
     deploy["Deploy вручную<br/>staging, одна операция"] -->|проверка метки| registry
   end
   subgraph stand["Учебный сервер · Docker Compose"]
     rollout["deploy.sh"] -->|до смены версии| migrate["Alembic"]
     migrate --> db[("PostgreSQL 17")]
+    rollout -->|include_web| web["nginx и Vue"]
+    web -->|/api| api
     rollout --> api["API · UID 10001"]
     rollout --> worker["Worker · UID 10001"]
     api --> db

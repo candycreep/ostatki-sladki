@@ -1,0 +1,687 @@
+:root {
+  font-family: 'Manrope Variable', sans-serif;
+  color: #193e30;
+  background: #fffcf6;
+  font-size: 16px;
+  line-height: 1.5;
+  --green: #174733;
+  --red: #a53a14;
+  --muted: #506659;
+  --line: #e2e3d9;
+  --cream: #fff9eb;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+body {
+  min-width: 320px;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+button,
+select {
+  cursor: pointer;
+}
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+:focus-visible {
+  outline: 3px solid #1968ae;
+  outline-offset: 4px;
+}
+main:focus {
+  outline: none;
+}
+.skip {
+  position: absolute;
+  top: -120px;
+  left: 1rem;
+  background: white;
+  padding: 1rem;
+  z-index: 5;
+}
+.skip:focus {
+  top: 10px;
+}
+.wrap {
+  width: min(1192px, 91%);
+  margin: auto;
+}
+header {
+  border-bottom: 1px solid var(--line);
+  background: #fffcf6;
+}
+.bar,
+.inline,
+nav,
+nav a,
+.brand,
+.pill,
+.location,
+.text,
+.select,
+.between,
+.tools,
+.chips,
+.counter,
+.prices,
+footer {
+  display: flex;
+  align-items: center;
+}
+.bar {
+  min-height: 85px;
+  gap: 40px;
+}
+.brand,
+h1,
+h2,
+h3 {
+  font-family: Lora, Georgia, serif;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.13;
+}
+.brand {
+  font-size: clamp(22px, 2.1vw, 30px);
+  gap: 10px;
+  white-space: nowrap;
+}
+.brand svg {
+  color: #bc481e;
+  transform: rotate(-12deg);
+}
+.location,
+nav,
+nav a,
+.pill,
+.text {
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.location {
+  max-width: 32%;
+  padding: 10px 0;
+}
+.location span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.location svg:first-child {
+  color: var(--red);
+}
+svg {
+  flex-shrink: 0;
+}
+nav {
+  margin-left: auto;
+  gap: 28px;
+}
+.pill,
+.chips button,
+.select,
+.go {
+  border-radius: 40px;
+}
+.pill {
+  display: inline-flex;
+  justify-content: center;
+  min-height: 46px;
+  padding: 12px 24px;
+  background: var(--green);
+  color: white;
+}
+.pill:hover:not(:disabled),
+.chips button[aria-pressed='true']:hover {
+  background: #286349;
+}
+.text {
+  color: var(--red);
+  width: fit-content;
+  margin: 16px 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+nav a:not(.pill):hover,
+.location:hover {
+  color: var(--red);
+}
+main {
+  padding: 30px 0 68px;
+  min-height: calc(100vh - 162px);
+}
+.hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(35px, 4.1vw, 58px) 5%;
+  background: #ffe6a4 url('/hero.jpg') center 69% / cover no-repeat;
+  border-radius: 28px;
+  margin-bottom: 40px;
+}
+h1 {
+  font-size: clamp(34px, 4vw, 56px);
+  margin-bottom: 22px;
+}
+.hero h1 {
+  font-size: clamp(42px, 4.65vw, 64px);
+  line-height: 1.03;
+  letter-spacing: -0.055em;
+  margin-bottom: 20px;
+}
+.hero p {
+  font-size: clamp(15px, 1.25vw, 18px);
+  font-weight: 550;
+  max-width: 47%;
+}
+h2 {
+  font-size: clamp(27px, 2.65vw, 38px);
+}
+h3 {
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+.between,
+footer {
+  justify-content: space-between;
+  gap: 12px;
+}
+.tools,
+.chips {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.tools {
+  align-items: end;
+}
+.select,
+.chips button {
+  min-height: 42px;
+  border: 1px solid #d5dacd;
+  background: #fffefa;
+  font-size: 14px;
+  font-weight: 650;
+}
+.select {
+  position: relative;
+  display: flex;
+  gap: 0;
+}
+.select svg {
+  position: absolute;
+  left: 15px;
+  pointer-events: none;
+}
+.select svg:last-child {
+  right: 14px;
+  left: auto;
+}
+.select select {
+  appearance: none;
+  padding: 10px 37px 10px 41px;
+  border: 0;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 650;
+  border-radius: inherit;
+}
+.chips {
+  margin: 20px 0 24px;
+}
+.chips button {
+  padding: 8px 19px;
+}
+.chips button[aria-pressed='true'] {
+  background: var(--green);
+  border-color: var(--green);
+  color: white;
+}
+.chips button:hover,
+.select:hover {
+  border-color: var(--green);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 23px;
+  background: #fff;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  transition:
+    box-shadow 0.18s,
+    transform 0.18s;
+}
+.card:hover {
+  box-shadow: 0 10px 28px #34290e14;
+  transform: translateY(-3px);
+}
+.food {
+  position: relative;
+  aspect-ratio: 1.93;
+  background: url('/bakery.jpg') no-repeat;
+  background-size: 234% 303%;
+}
+.pic0 {
+  background-position: 6% 0.25%;
+}
+.pic1 {
+  background-position: 94% 0.25%;
+}
+.pic2 {
+  background-position: 6% 50%;
+}
+.pic3 {
+  background-position: 94% 50%;
+}
+.pic4 {
+  background-position: 6% 99.75%;
+}
+.pic5 {
+  background-position: 94% 99.75%;
+}
+.food span {
+  position: absolute;
+  top: 16px;
+  border-radius: 40px;
+  font-size: 14px;
+  font-weight: 800;
+  padding: 5px 12px;
+}
+.discount {
+  left: 16px;
+  background: #ffda72;
+  color: #38290f;
+}
+.left {
+  right: 16px;
+  background: #fffcf4;
+  color: var(--green);
+}
+.inside {
+  padding: 19px 21px 20px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.inside h3 {
+  margin: 10px 0 11px;
+}
+.muted {
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.inline {
+  gap: 6px;
+}
+.prices {
+  gap: 12px;
+  padding-top: 18px;
+  margin-top: auto;
+}
+.prices strong {
+  font-size: 25px;
+  font-weight: 800;
+  letter-spacing: -0.055em;
+}
+.prices s {
+  color: #697167;
+}
+.go {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  background: #f3f3e9;
+  height: 40px;
+  width: 40px;
+}
+.card:hover .go {
+  color: white;
+  background: var(--green);
+}
+footer {
+  border-top: 1px solid var(--line);
+  padding: 26px 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.blank {
+  text-align: center;
+  padding: 50px 0;
+}
+.blank .pill {
+  margin-top: 18px;
+}
+.panel,
+dialog {
+  padding: clamp(22px, 3vw, 40px);
+  background: white;
+  border-radius: 24px;
+  border: 1px solid var(--line);
+  margin: 24px 0;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+dialog {
+  width: min(92%, 490px);
+  margin: auto;
+}
+dialog::backdrop {
+  background: #142b25a1;
+}
+.close {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  padding: 6px;
+}
+.panel p,
+dialog p {
+  margin: 14px 0;
+}
+.panel h1,
+dialog h2 {
+  font-size: 34px;
+}
+.narrow {
+  max-width: 480px;
+  margin: 4vh auto;
+}
+form {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+}
+label:not(.select) {
+  font-weight: 700;
+  font-size: 14px;
+  display: grid;
+  gap: 6px;
+}
+input,
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  font-size: 16px;
+  background: #fffefa;
+  border: 1px solid #89968a;
+  border-radius: 11px;
+  padding: 11px 13px;
+  font-weight: 500;
+}
+textarea {
+  min-height: 85px;
+  resize: vertical;
+}
+label small,
+.error {
+  color: #982f14;
+  font-size: 14px;
+}
+small:empty {
+  display: none;
+}
+.error,
+.success {
+  padding: 18px;
+  border-radius: 16px;
+  background: #ffebdf;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.error small {
+  display: block;
+  margin: 7px 0;
+}
+.success {
+  background: #edf4e7;
+}
+.detail {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 30px;
+  align-items: start;
+  margin: 30px 0;
+}
+.detail .food {
+  border-radius: 24px;
+}
+.detail .panel {
+  margin: 0;
+}
+.counter {
+  gap: 18px;
+}
+.counter button {
+  border: 1px solid var(--line);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.code {
+  font-size: 28px;
+  letter-spacing: 0.12em;
+}
+.booking {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.booking h2,
+.success h2 {
+  font-size: 26px;
+}
+@media (max-width: 960px) {
+  .bar {
+    gap: 19px;
+  }
+  .brand {
+    font-size: 23px;
+  }
+  nav {
+    gap: 14px;
+  }
+  .location {
+    font-size: 13px;
+    max-width: 24%;
+  }
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .hero {
+    padding: 32px 4%;
+    background-size: cover;
+  }
+  .hero h1 {
+    font-size: 4.8vw;
+  }
+  .hero p {
+    font-size: 15px;
+  }
+  .desktop {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .bar {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 16px 0 12px;
+  }
+  .location {
+    order: 3;
+    max-width: 100%;
+    padding: 4px 0;
+  }
+  nav .pill {
+    min-height: 38px;
+    padding: 8px 13px;
+  }
+  nav a,
+  nav .pill {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .section-head {
+    align-items: start;
+    flex-direction: column;
+  }
+  .hero {
+    margin-bottom: 28px;
+  }
+  .detail {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .booking {
+    flex-wrap: wrap;
+  }
+  .hero h1 {
+    font-size: 5.2vw;
+  }
+  .hero p {
+    font-size: 14px;
+  }
+  .tools {
+    gap: 8px;
+  }
+  .chips {
+    gap: 7px;
+    margin: 14px 0 20px;
+  }
+  .chips button {
+    font-size: 13px;
+    padding: 6px 13px;
+    min-height: 38px;
+  }
+  .select select {
+    font-size: 13px;
+  }
+}
+@media (max-width: 590px) {
+  .wrap {
+    width: 92%;
+  }
+  .bar {
+    gap: 9px;
+  }
+  .brand {
+    font-size: 20px;
+    gap: 5px;
+  }
+  .brand svg {
+    width: 26px;
+  }
+  .location {
+    order: 2;
+    max-width: 58%;
+  }
+  nav {
+    display: contents;
+  }
+  nav a:first-child:not(.pill) {
+    order: 3;
+    margin-left: auto;
+  }
+  nav .pill {
+    margin-left: auto;
+  }
+  .grid {
+    grid-template-columns: 1fr;
+  }
+  .hero {
+    background-size: auto 54%;
+    background-position: 92% bottom;
+    background-color: #ffe6a4;
+    padding: 23px 21px 166px;
+    border-radius: 21px;
+  }
+  .hero:before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(#ffe6a4 47%, transparent 59%);
+  }
+  .hero h1 {
+    font-size: clamp(31px, 7.6vw, 39px);
+    margin-bottom: 10px;
+  }
+  .hero p {
+    max-width: 85%;
+    line-height: 1.35;
+  }
+  .chips {
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .chips button {
+    font-size: 12px;
+    padding: 6px 10px;
+    white-space: nowrap;
+  }
+  .select select {
+    padding: 9px 27px 9px 32px;
+  }
+  .select svg {
+    left: 9px;
+  }
+  .select svg:last-child {
+    right: 8px;
+  }
+  .inside {
+    padding: 17px;
+  }
+  .panel h1 {
+    font-size: 29px;
+  }
+  .tools label:not(.select) {
+    width: 100%;
+  }
+  footer {
+    font-size: 12px;
+    flex-wrap: wrap;
+  }
+  main {
+    padding-top: 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

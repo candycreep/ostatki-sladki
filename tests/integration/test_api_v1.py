@@ -1,10 +1,13 @@
 """Operations of API v1 over PostgreSQL: the paths of the contract, end to end."""
 
 import uuid
+from datetime import datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from ostatki.adapters.http.dependencies import get_offer_browsing
+from ostatki.adapters.system import SystemClock
 from ostatki.app import create_app
 from ostatki.config import Settings
 from tests.api_helpers import KOLOSOK, auth, book, new_buyer, offer_body, publish
@@ -26,6 +29,30 @@ def test_offer_is_published_found_nearby_and_shown(api: TestClient) -> None:
         "time_zone": "Asia/Omsk",
     }
     assert card.json()["remaining"] == 6
+
+
+def test_offer_names_the_moment_bookings_close_and_the_api_keeps_it(
+    api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-03.5: the list and the card show the same moment the booking rule enforces."""
+    offer = publish(api)
+
+    card = api.get(f"/v1/offers/{offer['id']}").json()
+    nearby = api.get("/v1/offers", params={"lat": 54.985, "lon": 73.367, "radius_m": 2000})
+    listed = [i["offer"] for i in nearby.json()["items"] if i["offer"]["id"] == offer["id"]]
+    closes_at = datetime.fromisoformat(card["booking_closes_at"])
+    assert [o["booking_closes_at"] for o in listed] == [card["booking_closes_at"]]
+    assert closes_at == datetime.fromisoformat(card["pickup_ends_at"]) - timedelta(minutes=15)
+    assert closes_at.utcoffset() == timedelta(hours=6)
+
+    monkeypatch.setattr(SystemClock, "now", lambda _: closes_at - timedelta(seconds=1))
+    accepted = book(api, offer["id"], new_buyer(api))
+    monkeypatch.setattr(SystemClock, "now", lambda _: closes_at)
+    refused = book(api, offer["id"], new_buyer(api))
+
+    assert accepted.status_code == 201, accepted.text
+    assert refused.status_code == 409
+    assert refused.json()["type"].endswith("bookings-closed")
 
 
 def test_offer_out_of_radius_and_sold_out_offer_are_not_listed(api: TestClient) -> None:
@@ -52,6 +79,12 @@ def test_booking_is_created_with_a_code_and_found_at_its_location(api: TestClien
     assert created.status_code == 201
     assert len(created.json()["pickup_code"]) == 6
     assert location.json() == created.json()
+    listed = api.get("/v1/bookings", headers=buyer).json()["items"][0]
+    for item in (created.json(), listed):
+        assert item["offer_title"] == offer["title"]
+        assert item["bakery_name"] == offer["bakery"]["name"]
+        assert item["pickup_address"] == offer["bakery"]["address"]
+        assert item["unit_price_kopecks"] == offer["reduced_price_kopecks"]
     assert api.get(f"/v1/offers/{offer['id']}").json()["remaining"] == 2
 
 
